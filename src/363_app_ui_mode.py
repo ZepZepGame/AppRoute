@@ -1,0 +1,287 @@
+    # ---------- Y3: حالت Simple / Advanced ----------
+    # Simple فقط «دیده شدن» بخش‌ها را کم می‌کند؛ منطق و تنظیمات ذخیره‌شده (Lockdown/Guard/Also proxy/Routing/...) دست‌نخورده
+    # و فعال می‌مانند و با تغییر حالت چیزی خاموش یا پاک نمی‌شود (R5). تب‌ها فقط hide می‌شوند (ویجت‌هایشان زنده می‌مانند).
+    # settings[ui_mode]: نصب تازه = simple، نصب/json قدیمی = advanced (250 load).
+    def ui_advanced(self):
+        return self.settings.get("ui_mode") != "simple"
+
+    def ui_tabs_apply(self):
+        """در Simple فقط تب Programs دیده می‌شود؛ در Advanced همه‌ی تب‌ها سر جای قبلی‌شان برمی‌گردند."""
+        nb, adv = getattr(self, "nb", None), self.ui_advanced()
+        if nb is None:
+            return
+        if not adv:
+            self.settings["tab"] = "programs"
+            try:
+                nb.select(self.tab_frames["programs"])           # اول تب Programs انتخاب شود، بعد بقیه پنهان
+            except (tk.TclError, KeyError):
+                pass
+        for key, _title in self.TABS:
+            fr = self.tab_frames.get(key)
+            if key == "programs" or fr is None:
+                continue
+            try:
+                hidden = str(nb.tab(fr, "state")) == "hidden"
+                if adv and hidden:
+                    nb.add(fr)
+                elif not adv and not hidden:
+                    nb.hide(fr)
+            except tk.TclError as e:
+                self.log(f"ui tabs: {key}: {type(e).__name__}")
+
+    def ui_mode_set(self, mode):
+        mode = "simple" if mode == "simple" else "advanced"
+        self.o_ui.set(mode)
+        self.o_ui_adv.set(mode == "advanced")
+        if self.settings.get("ui_mode") == mode:
+            return
+        self.settings["ui_mode"] = mode
+        self.save()
+        self.log(f"ui mode: {mode}")
+        self.ui_apply()
+        self.flash("Advanced mode is on." if mode == "advanced" else
+                   "Simple mode: turn on Advanced for more options (View > Advanced mode).", 5)
+
+    def ui_mode_toggle(self):
+        self.ui_mode_set("advanced" if self.o_ui_adv.get() else "simple")
+
+    def ui_apply(self):
+        """تعویض زنده‌ی حالت (بدون ری‌استارت): تب‌ها، منوها، منوهای راست‌کلیک، و پنجره‌ی Settings اگر بازه."""
+        self.ui_tabs_apply()
+        for fn in (self.fill_add_menu, self.fill_row_menu, self.fill_empty_menu):
+            try:
+                fn()
+            except tk.TclError as e:
+                self.log(f"ui menu: {fn.__name__}: {type(e).__name__}")
+        try:
+            self.build_menu()                                    # مثل lang_set: منو دوباره ساخته می‌شود
+        except tk.TclError:
+            pass
+        try:
+            self.lang_sync()
+        except Exception as e:
+            self.log(f"ui lang sync: {type(e).__name__}")
+        win = getattr(self, "_set_win", None)
+        try:
+            if win is not None and win.winfo_exists():           # پنجره‌ی Settings با تب‌های حالت تازه دوباره ساخته شود
+                tab = self.settings_cur()
+                self.settings_close()
+                self.after(80, lambda: self.settings_dialog(tab))
+        except tk.TclError:
+            pass
+
+    def settings_tabs(self):
+        """تب‌های پنجره‌ی Settings: در Simple فقط General و Backup & Updates."""
+        if self.ui_advanced():
+            return self.SETTINGS_TABS
+        return tuple(t for t in self.SETTINGS_TABS if t[0] in ("general", "backup"))
+
+    # ---------- منوهای تب Programs (محتوا بسته به حالت) ----------
+    @staticmethod
+    def menu_clear(m):
+        try:
+            m.delete(0, "end")
+        except tk.TclError:
+            pass
+
+    def fill_add_menu(self):
+        m = self.add_menu
+        self.menu_clear(m)
+        m.add_command(label="Program / shortcut file...", command=self.add_files_dialog)
+        if self.ui_advanced():
+            m.add_command(label="Special shortcut... (e.g. Chrome profile)", command=self.special_dialog)
+        m.add_command(label="Command / empty...", command=self.add_item)
+        m.add_command(label="Add from clipboard (Ctrl+V)", command=self.add_from_clipboard)
+
+    for _k, _v in {
+            "Advanced mode is on.": "حالت Advanced روشن شد.",
+            "Simple mode: turn on Advanced for more options (View > Advanced mode).":
+                "حالت Simple: برای گزینه‌های بیشتر Advanced را روشن کن (View > Advanced mode).",
+            "Nothing found. Click here to clear the filter/search.": "چیزی پیدا نشد. برای پاک کردن فیلتر/جستجو اینجا را بزن.",
+            "Drop a file or shortcut here, or click here to add a program (+ Add).":
+                "فایل یا میان‌بر را اینجا بیندازید، یا اینجا را بزنید تا برنامه اضافه شود (+ Add).",
+            "No accounts yet. Copy a subscription or vless/vmess/... link and click here to add it.":
+                "هنوز اکانتی نیست. لینک اشتراک یا vless/vmess/... را کپی کن و اینجا را بزن تا اضافه شود.",
+            "Nothing found. Click here to clear the search/group.": "چیزی پیدا نشد. برای پاک کردن جستجو/گروه اینجا را بزن.",
+            "No subscriptions yet. Click here and enter the subscription URL.":
+                "هنوز اشتراکی نیست. اینجا را بزن و آدرس اشتراک (URL) را بده."}.items():
+        FA_UI.setdefault(_k, _v)
+
+    FA_UI.setdefault("Timers", "زمان‌ها")
+    FA_UI.setdefault("More", "بیشتر")
+    FA_UI.setdefault("Advanced tools", "ابزارهای پیشرفته")
+
+    def fill_row_menu(self):
+        """B3: منوی کوتاه؛ کارهای روزمره بالا، بقیه در زیرمنوهای هم‌خانواده (هیچ دستوری حذف نشده)."""
+        adv, m = self.ui_advanced(), self.row_menu
+        self.menu_clear(m)
+        for sub in getattr(self, "_row_subs", []):
+            sub.destroy()
+        self._row_subs = []
+
+        def pic(name):                                   # B6: آیکون کنار آیتم منو (198)
+            return {"image": img_asset(self, name), "compound": "left"}
+
+        def group(title, rows, **icon):
+            sub = tk.Menu(m, tearoff=0)
+            self._row_subs.append(sub)
+            for lbl, cmd in rows:
+                if lbl is None:
+                    sub.add_separator()
+                else:
+                    sub.add_command(label=lbl, command=cmd)
+            m.add_cascade(label=title, menu=sub, **icon)
+
+        m.add_command(label="Start", command=self.start_selected)
+        m.add_command(label="Kill", command=self.kill_selected)
+        m.add_separator()
+        m.add_command(label="VPN / Direct", command=self.route_toggle, **pic("direct16"))   # N13 (373)
+        m.add_cascade(label="Tunnel", menu=self.tunnel_sub, **pic("vpn16"))
+        m.add_command(label="This app's IP", command=self.ip_check_selected)        # Y12 (369)
+        m.add_separator()
+        m.add_command(label="Edit...", command=self.edit_item)
+        m.add_command(label="Delete", command=self.delete_item)
+        m.add_separator()
+        group("Timers", [("Reset timers", self.reset_cooldown),
+                         ("Mark as closed / Start cooldown now", self.mark_closed_selected),
+                         ("Set running time...", lambda: self.ask_timer("run")),
+                         ("Set cooldown left...", lambda: self.ask_timer("cd"))], **pic("wait16"))
+        group("More", [("Duplicate", self.duplicate_item), ("Tags...", self.edit_tags),
+                       ("Bulk edit...", self.bulk_dialog), ("Auto run...", self.auto_dialog), (None, None),
+                       ("Copy name", lambda: self.copy_field("name")),
+                       ("Copy target", lambda: self.copy_field("target")),
+                       ("Open file location", self.open_location), (None, None),
+                       ("Undo  (Ctrl+Z)", self.history_step),
+                       ("Redo  (Ctrl+Y)", lambda: self.history_step(False))])
+        if adv:
+            group("Advanced tools", [("Edit special...", self.edit_special), ("Free (no tunnel)", self.set_row_free),
+                                     ("Verify tunnel", self.verify_tunnel), ("Advanced...", self.adv_dialog)])
+        m.add_cascade(label="Create desktop shortcut", menu=self.dsk_sub)
+
+    def fill_empty_menu(self):
+        m = self.empty_menu
+        self.menu_clear(m)
+        m.add_command(label="Add program / shortcut file...", command=self.add_files_dialog)
+        if self.ui_advanced():
+            m.add_command(label="Add special shortcut...", command=self.special_dialog)
+        m.add_command(label="Add command / empty...", command=self.add_item)
+        m.add_command(label="Add from clipboard (Ctrl+V)", command=self.add_from_clipboard)
+        m.add_separator()
+        m.add_command(label="Kill all running", command=self.kill_all)
+        m.add_command(label="Reset all timers", command=self.reset_all)
+
+    # ---------- Y9: متن راهنمای جدول Programs وقتی ردیفی نیست ----------
+    def empty_hint_update(self):
+        """متن کم‌رنگ وسط جدول وقتی هیچ ردیفی دیده نمی‌شود؛ با اولین ردیف می‌رود. لیست خالی = کلیک می‌شود Add؛
+        فیلتر/جستجو بدون نتیجه = کلیک فیلتر را پاک می‌کند. همه‌چیز فقط نمایش است (انتخاب/درگ‌دراپ فایل عوض نمی‌شود)."""
+        tree = getattr(self, "tree", None)
+        if tree is None:
+            return
+        try:
+            lbl = getattr(self, "_empty_lbl", None)
+            if tree.get_children():
+                if lbl is not None:
+                    lbl.place_forget()
+                return
+            if lbl is None or not lbl.winfo_exists():
+                lbl = tk.Label(tree, justify="center", wraplength=420, cursor="hand2", bd=0, padx=12, pady=8)
+                lbl.bind("<Button-1>", lambda e: self.empty_hint_click())
+                self._empty_lbl = lbl
+                if getattr(self, "drop_ok", False):
+                    try:
+                        self.drop.hook()                           # ویجت تازه هم دراپ فایل بگیرد
+                    except Exception:
+                        pass
+            if self.items:
+                text = "Nothing found. Click here to clear the filter/search."
+            else:
+                text = "Drop a file or shortcut here, or click here to add a program (+ Add)."
+            bg, fg = "#ffffff", "#888888"
+            pal = getattr(self, "_pal", None)
+            if pal:
+                try:
+                    bg = pal["surface"]
+                    fg = mix(pal["surface"], pal["fg"], 0.55)
+                except (KeyError, TypeError, ValueError):
+                    pass
+            lbl.configure(text=text, background=bg, foreground=fg)
+            lbl.place(relx=0.5, rely=0.42, anchor="center")
+            lbl.lift()
+        except tk.TclError:
+            self._empty_lbl = None
+
+    def empty_hint_click(self):
+        if self.items:
+            self.search_q = ""
+            self.set_tag_filter("")
+        else:
+            self.add_files_dialog()
+
+    def acc_hint_update(self, total, shown):
+        """Y9: متن راهنمای کم‌رنگ وسط جدول اکانت‌ها (total = کل اکانت‌ها، shown = مانده بعد از جستجو/گروه).
+        خالی = کلیک لینک کپی‌شده را import می‌کند؛ بدون نتیجه = کلیک جستجو/گروه را پاک می‌کند."""
+        tv = getattr(self, "acc_tree", None)
+        if tv is None:
+            return
+        try:
+            lbl = getattr(self, "_acc_empty_lbl", None)
+            if shown:
+                if lbl is not None:
+                    lbl.place_forget()
+                return
+            if lbl is None or not lbl.winfo_exists():
+                lbl = tk.Label(tv, justify="center", wraplength=420, cursor="hand2", bd=0, padx=12, pady=8)
+                lbl.bind("<Button-1>", lambda e: self.acc_hint_click())
+                self._acc_empty_lbl = lbl
+            text = ("No accounts yet. Copy a subscription or vless/vmess/... link and click here to add it."
+                    if not total else "Nothing found. Click here to clear the search/group.")
+            bg, fg = "#ffffff", "#888888"
+            pal = getattr(self, "_pal", None)
+            if pal:
+                try:
+                    bg = pal["surface"]
+                    fg = mix(pal["surface"], pal["fg"], 0.55)
+                except (KeyError, TypeError, ValueError):
+                    pass
+            lbl.configure(text=text, background=bg, foreground=fg)
+            lbl.place(relx=0.5, rely=0.35, anchor="center")
+            lbl.lift()
+        except tk.TclError:
+            self._acc_empty_lbl = None
+
+    def acc_hint_click(self):
+        if self.tstore.accounts:
+            self.acc_q.set("")
+            self.acc_group.set("All")
+            self.acc_refresh()
+        else:
+            self.acc_paste()
+
+    def subs_hint_update(self, n):
+        """Y9: متن راهنمای کم‌رنگ وسط جدول Subscriptions وقتی اشتراکی نیست (کلیک = همان acc_add_sub)."""
+        tv = getattr(self, "sub_tree", None)
+        if tv is None:
+            return
+        try:
+            lbl = getattr(self, "_sub_empty_lbl", None)
+            if n:
+                if lbl is not None:
+                    lbl.place_forget()
+                return
+            if lbl is None or not lbl.winfo_exists():
+                lbl = tk.Label(tv, justify="center", wraplength=420, cursor="hand2", bd=0, padx=12, pady=8)
+                lbl.bind("<Button-1>", lambda e: self.acc_add_sub())
+                self._sub_empty_lbl = lbl
+            bg, fg = "#ffffff", "#888888"
+            pal = getattr(self, "_pal", None)
+            if pal:
+                try:
+                    bg = pal["surface"]
+                    fg = mix(pal["surface"], pal["fg"], 0.55)
+                except (KeyError, TypeError, ValueError):
+                    pass
+            lbl.configure(text="No subscriptions yet. Click here and enter the subscription URL.", background=bg, foreground=fg)
+            lbl.place(relx=0.5, rely=0.35, anchor="center")
+            lbl.lift()
+        except tk.TclError:
+            self._sub_empty_lbl = None

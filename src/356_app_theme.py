@@ -1,0 +1,411 @@
+    # ---------- 10.2/10.3/10.11: تم، ظاهر و افکت (کمک: 157_theme.py) ----------
+    def theme_init(self):
+        theme_normalize(self.settings)
+        self._pal, self._theme_job = None, None
+        self._sys_light = mini_system_light()
+        self.fx = Animator(self, lambda: self.settings.get("effects", "on"))
+        self.theme_apply(first=True)
+        self.bind_class("Toplevel", "<Map>", self.theme_on_map, add="+")
+        self.bind_class("ComboboxPopdown", "<Map>", self.popdown_place, add="+")
+        self.after(80, self.theme_dwm_all)
+        self._theme_job = self.after(6000, self.theme_watch)
+
+    def popdown_place(self, e):
+        """لیست کشویی Combobox گاهی گوشه‌ی صفحه باز می‌شد: بعد از نمایش زیر خود Combobox گذاشته می‌شود."""
+        path = str(e.widget)
+        if path.endswith(".popdown"):
+            self.after_idle(self.popdown_move, path)
+
+    def popdown_move(self, path):
+        cb = path[:-len(".popdown")]
+
+        def num(what, w):
+            return int(self.tk.call("winfo", what, w))
+        try:
+            x, y, ch = num("rootx", cb), num("rooty", cb), num("height", cb)
+            w = num("width", cb)
+            h = num("height", path)
+            if h <= 1:
+                h = num("reqheight", path)
+            if y + ch + h > num("screenheight", cb) and y - h >= 0:
+                y -= h                                   # جا نیست: بالای Combobox
+            else:
+                y += ch
+            self.tk.call("wm", "geometry", path, f"{w}x{h}+{x}+{y}")
+        except (tk.TclError, ValueError):
+            pass
+
+    def theme_mode(self):
+        return theme_resolve(self.settings.get("theme"), self._sys_light)
+
+    def theme_rowheight(self):
+        try:
+            import tkinter.font as tkfont
+            return max(24, int(tkfont.nametofont("TkDefaultFont").metrics("linespace")) + 10)
+        except (tk.TclError, RuntimeError, ValueError):
+            return 26
+
+    def theme_apply(self, first=False):
+        """پالت را از settings می‌سازد و روی ttk / ویجت‌های tk / عنوان ویندوز اعمال می‌کند (زنده، بدون ری‌استارت)."""
+        pal = theme_palette(self.theme_mode(), self.settings.get("accent"))
+        FONT_OVERRIDE[0] = str(self.settings.get("font_family") or "")[:60]      # V8: نام فونت کاربر (خالی = پیش‌فرض)
+        old, self._pal = self._pal, pal
+        msgbox_theme(pal)                                        # مسیج‌باکس تیره در تم تیره (157b)
+        fam, scale = ui_font_family(self), self.settings.get("font_scale", 100)
+        theme_tk_options(self, pal, fam, scale)
+        theme_style(ttk.Style(self), pal, fam, scale, self.theme_rowheight())
+        try:
+            self.configure(background=pal["bg"])
+        except tk.TclError:
+            pass
+        if old and not first:
+            theme_recolor(self, theme_remap(old, pal))
+        tree = getattr(self, "tree", None)
+        if tree is not None:
+            self.theme_tree_tags(tree)
+        self.menubar_colors()                                   # 10.9
+        grid = getattr(self, "grid_view", None)
+        if grid is not None:
+            try:
+                grid.theme_refresh()                            # 10.9: نمای آیکونی هم‌تم
+            except tk.TclError:
+                pass
+        self.theme_dwm_all()
+        if not first and self.mini_active():                    # V1: Mini هم با تعویض تم زنده هم‌رنگ شود
+            try:
+                self.mini.set_theme(self.theme_mode() == "light")
+                self._mini_txt = ""
+                self.mini_build()
+            except Exception as e:
+                self.log(f"theme mini refresh: {type(e).__name__}")
+        if not first:
+            try:
+                self.update_rows()
+            except Exception as e:
+                self.log(f"theme refresh: {type(e).__name__}")
+
+    def theme_tree_tags(self, tree):
+        """ردیف idle با سطح تم هماهنگ می‌شود؛ 10.5: رنگ وضعیت (سبز/قرمز/زرد) فقط یک tint ملایم از سطح تم است (در تیره تیره)."""
+        pal = getattr(self, "_pal", None)
+        if pal:
+            try:
+                tree.tag_configure("idle", background=pal["surface"], foreground=pal["fg"])
+                tree.tag_configure("idle_z", background=pal["zebra"], foreground=pal["fg"])      # 10.4: زبرا
+                tree.tag_configure("idle_h", background=pal["hover"], foreground=pal["fg"])      # 10.4: hover
+                tree.tag_configure("chg", background=pal["surface"], foreground=pal["fg"])         # 10.6: هایلایت تغییر وضعیت (fade در row_flash)
+                for st, (bgc, fgc) in status_tints(pal).items():                                  # 10.5: زمینه‌ی ملایم؛ چیپ متنی در ستون Status نشان‌دهنده‌ی اصلی است
+                    tree.tag_configure(st, background=bgc, foreground=fgc)
+            except tk.TclError:
+                pass
+
+    def tip(self, widget, text):
+        """10.4: tooltip هم‌تم (توضیح فارسی طبق R7)."""
+        Tip(widget, text, lambda: getattr(self, "_pal", None))
+        return widget
+
+    def row_retag(self, iid):
+        try:
+            if not iid or not self.tree.exists(iid):
+                return
+            st = self.states.get(iid, "idle")
+            self.tree.item(iid, tags=(row_tag(st, self.tree.index(iid), iid == getattr(self, "_hover_iid", None)),))
+        except tk.TclError:
+            pass
+
+    def row_hover_set(self, iid):
+        old = getattr(self, "_hover_iid", None)
+        if iid == old:
+            return
+        self._hover_iid = iid
+        self.row_retag(old)
+        self.row_retag(iid)
+
+    def row_hover(self, e):
+        """10.4: ردیف زیر موس (فقط idle) هایلایت می‌شود؛ فقط روی تغییر ردیف کار می‌کند (CPU بیکار ≈ 0)."""
+        try:
+            self.row_hover_set(self.tree.identify_row(e.y) or None)
+        except tk.TclError:
+            pass
+
+    def row_hover_leave(self, e=None):
+        self.row_hover_set(None)
+
+    def theme_set(self, key, value):
+        self.settings[key] = value
+        theme_normalize(self.settings)
+        self.save_soon()
+        self.theme_apply()
+        self.log(f"appearance: {key}={self.settings.get(key)}")
+
+    def theme_menu(self, parent):
+        """Options > Appearance."""
+        m = tk.Menu(parent, tearoff=0)
+        self.o_theme = tk.StringVar(value=self.settings.get("theme"))
+        for code, name in THEMES:
+            m.add_radiobutton(label=name, value=code, variable=self.o_theme, command=lambda c=code: self.theme_set("theme", c))
+        m.add_separator()
+        for label, key, var_name, choices in (
+                ("Accent color", "accent", "o_accent", [(a, a.title()) for a in ACCENTS]),
+                ("Effects", "effects", "o_effects", list(EFFECT_LEVELS)),
+                ("Font size", "font_scale", "o_fscale", [(s, f"{s}%") for s in FONT_SCALES])):
+            sub = tk.Menu(m, tearoff=0)
+            var = tk.StringVar(value=str(self.settings.get(key)))
+            setattr(self, var_name, var)
+            for code, name in choices:
+                sub.add_radiobutton(label=name, value=str(code), variable=var,
+                                    command=lambda k=key, c=code: self.theme_set(k, c))
+            m.add_cascade(label=label, menu=sub)
+        return m
+
+    def theme_watch(self):
+        """تم System: اگه ویندوز عوض شد، برنامه هم دنبالش می‌آید (یک خواندن رجیستری هر 6 ثانیه)."""
+        try:
+            if self.settings.get("theme") == "system":
+                cur = mini_system_light()
+                if cur != self._sys_light:
+                    self._sys_light = cur
+                    self.theme_apply()
+        except Exception as e:
+            self.log(f"theme watch: {type(e).__name__}")
+        self._theme_job = self.after(6000, self.theme_watch)
+
+    def theme_dwm(self, widget):
+        if not IS_WIN or not self._pal:
+            return
+        try:
+            hwnd = int(widget.wm_frame(), 16)
+        except (tk.TclError, ValueError):
+            hwnd = 0
+        if hwnd:
+            dwm_style(hwnd, self._pal["mode"] == "dark", self._pal["bg"], self.settings.get("effects") != "off")
+
+    def theme_dwm_all(self):
+        if not IS_WIN:
+            return
+        self.theme_dwm(self)
+        for w in self.winfo_children():
+            try:
+                if w.winfo_class() == "Toplevel" and not w.wm_overrideredirect():
+                    self.theme_dwm(w)
+            except tk.TclError:
+                pass
+
+    # ---------- 10.9: نوار منوی خودساخته (tk.Menu نوار روی ویندوز همیشه سفید است) ----------
+    def menubar_build(self, mb):
+        """mb = tk.Menu نوار (مثل قبل ساخته می‌شود)؛ به‌جای config(menu=mb) هر cascade یک Menubutton در یک Frame هم‌تم می‌شود.
+        زیرمنوها همان منوهای tk.Menu هستند (رنگشان از option_add تم). با عوض شدن زبان دوباره ساخته می‌شود."""
+        old_bar, old_src = getattr(self, "_menubar", None), getattr(self, "_menubar_src", None)
+        for w in (old_bar, old_src):
+            if w is not None:
+                try:
+                    w.destroy()
+                except tk.TclError:
+                    pass
+        bar = tk.Frame(self, bd=0, highlightthickness=0)
+        self._menubar, self._menubar_src, self._menubar_btns = bar, mb, []
+        try:
+            last = mb.index("end")
+        except tk.TclError:
+            last = None
+        for i in range(0 if last is not None else 1, (last + 1) if last is not None else 0):
+            try:
+                label, sub = mb.entrycget(i, "label"), mb.entrycget(i, "menu")
+                menu = self.nametowidget(sub)
+                b = tk.Label(bar, text=label, bd=0, padx=10, pady=4, cursor="arrow")      # باز شدن با tk_popup (Menubutton با منوی فرزندنبوده مشکل داشت)
+            except (tk.TclError, KeyError):
+                continue
+            b.bind("<Button-1>", lambda e, m=menu, w=b: self.menubar_popup(w, m))
+            b.bind("<Enter>", lambda e, w=b: self.menubar_hover(w, True))
+            b.bind("<Leave>", lambda e, w=b: self.menubar_hover(w, False))
+            b.pack(side="left")
+            self._menubar_btns.append(b)
+        nb = getattr(self, "nb", None)
+        try:
+            if nb is not None and nb.winfo_exists():
+                bar.pack(side="top", fill="x", before=nb)
+            else:
+                bar.pack(side="top", fill="x")
+        except tk.TclError:
+            bar.pack(side="top", fill="x")
+        self.menubar_colors()
+
+    def menubar_colors(self):
+        pal, bar = getattr(self, "_pal", None), getattr(self, "_menubar", None)
+        if not pal or bar is None:
+            return
+        try:
+            bar.configure(background=pal["surface"])
+            font = (ui_font_family(self), theme_fonts(self.settings.get("font_scale", 100))["base"])
+            for b in self._menubar_btns:
+                b.configure(background=pal["surface"], foreground=pal["fg"], font=font)
+        except tk.TclError:
+            pass
+
+    def menubar_hover(self, w, on):
+        pal = getattr(self, "_pal", None)
+        if pal:
+            try:
+                w.configure(background=pal["hover"] if on else pal["surface"])
+            except tk.TclError:
+                pass
+
+    def menubar_popup(self, w, menu):
+        """منو زیر دکمه‌ی نوار باز می‌شود (tk_popup همان کاری است که منوی راست‌کلیک می‌کند)."""
+        self.menubar_hover(w, True)
+        try:
+            menu.tk_popup(w.winfo_rootx(), w.winfo_rooty() + w.winfo_height())
+        except tk.TclError:
+            pass
+        finally:
+            try:
+                menu.grab_release()
+            except tk.TclError:
+                pass
+            self.menubar_hover(w, False)
+
+    def dialog_minsize(self, w):
+        """10.10: دیالوگ قابل تغییر اندازه نتواند کوچک‌تر از محتوایش شود (بدون بریده‌شدن دکمه/متن)؛ سقف = صفحه منهای یک مارجین.
+        دیالوگی که خودش minsize گذاشته یا غیرقابل تغییر است دست‌نخورده می‌ماند."""
+        try:
+            rw, rh = w.resizable()
+            mw, mh = w.minsize()
+            if not (rw and rh) or mw > 1 or mh > 1:
+                return
+            w.update_idletasks()
+            cw = min(w.winfo_reqwidth(), max(300, w.winfo_screenwidth() - 120))
+            ch = min(w.winfo_reqheight(), max(200, w.winfo_screenheight() - 160))
+            w.minsize(cw, ch)
+        except (tk.TclError, ValueError, TypeError):
+            pass
+
+    def theme_on_map(self, e):
+        """هر دیالوگ تازه: عنوان هم‌تم + fade-in کوتاه (در Effects=Off یا ریدیوس‌ریدکشن فوری/بدون)."""
+        w = e.widget
+        try:
+            if w.winfo_class() != "Toplevel" or w.wm_overrideredirect():
+                return
+        except tk.TclError:
+            return
+        self.theme_dwm(w)
+        self.dialog_minsize(w)
+        if self.settings.get("effects") == "off":
+            return
+        try:
+            if float(w.attributes("-alpha")) < 0.99:
+                return                                  # پنجره‌ای که خودش شفافیت دارد (مثل انتخاب ناحیه)
+            w.attributes("-alpha", 0.0)
+        except (tk.TclError, ValueError):
+            return
+        self.fx.run(("map", str(w)), 140, lambda t: w.attributes("-alpha", 1.0 if t >= 1 else t))
+
+    # ---------- 10.6: انیمیشن‌ها (Animator از 157؛ Effects: On / Reduced / Off؛ مینیمایز = فوری) ----------
+    def fx_level(self):
+        return self.settings.get("effects", "on")
+
+    def row_flash(self, iids):
+        """هایلایت کوتاه ردیف‌هایی که وضعیتشان عوض شد: تگ 'chg' از accent_soft به سطح عادی fade می‌شود
+        (۶۰۰ms، کمتر از تیک یک‌ثانیه‌ای جدول). Effects=Off یا بدون پالت = هیچ کاری."""
+        pal, tree = getattr(self, "_pal", None), getattr(self, "tree", None)
+        iids = [i for i in iids if i]
+        if not pal or tree is None or not iids or self.fx_level() == "off" or getattr(self, "fx", None) is None:
+            return
+        try:
+            for iid in iids:
+                if tree.exists(iid):
+                    tree.item(iid, tags=("chg",))
+        except tk.TclError:
+            return
+
+        def step(t):
+            try:
+                tree.tag_configure("chg", background=flash_tint(pal, t), foreground=pal["fg"])
+            except tk.TclError:
+                pass
+
+        def done():
+            for iid in iids:
+                self.row_retag(iid)
+        self.fx.run("rowchg", 600, step, done)
+
+    def toast(self, msg, sec=4):
+        """پیام کوتاه موقت روی پایین پنجره‌ی اصلی با fade (تایمری فقط تا وقتی نمایش هست)."""
+        pal = getattr(self, "_pal", None)
+        if not pal or not msg:
+            return
+        lbl = getattr(self, "_toast_lbl", None)
+        try:
+            if lbl is None or not lbl.winfo_exists():
+                lbl = tk.Label(self, justify="center", padx=14, pady=7, wraplength=640, relief="flat", borderwidth=0,
+                               highlightthickness=1, font=(ui_font_family(self), theme_fonts(self.settings.get("font_scale", 100))["base"]))
+                self._toast_lbl = lbl
+            job = getattr(self, "_toast_job", None)
+            if job:
+                self.after_cancel(job)
+                self._toast_job = None
+            lbl.configure(text=str(msg), highlightbackground=pal["border"])
+            lbl.place(relx=0.5, rely=1.0, anchor="s", y=-16)
+            lbl.lift()
+
+            def paint(t):
+                try:
+                    lbl.configure(background=mix(pal["bg"], pal["surface2"], t), foreground=mix(pal["bg"], pal["fg"], t))
+                except tk.TclError:
+                    pass
+            self.fx.run("toast", 160, paint)
+            self._toast_job = self.after(int(max(1.0, sec) * 1000), self.toast_hide)
+        except tk.TclError:
+            self._toast_lbl = None
+
+    def toast_hide(self):
+        lbl, pal = getattr(self, "_toast_lbl", None), getattr(self, "_pal", None)
+        self._toast_job = None
+        if lbl is None or not pal:
+            return
+
+        def paint(t):
+            try:
+                lbl.configure(background=mix(pal["surface2"], pal["bg"], t), foreground=mix(pal["fg"], pal["bg"], t))
+            except tk.TclError:
+                pass
+
+        def done():
+            try:
+                lbl.place_forget()
+            except tk.TclError:
+                pass
+        self.fx.run("toast", 200, paint, done)
+
+    def fx_spin(self, setter, text=""):
+        """اسپینر متنی: setter(frame + text) هر 90ms تا stop() صدا زده شود. Effects=Off یا مینیمایز = نشانه‌ی ثابت (بدون تایمر پرتکرار)."""
+        st = {"i": 0, "job": None, "on": True}
+
+        def tick():
+            st["job"] = None
+            if not st["on"]:
+                return
+            if self.fx_level() == "off":
+                setter("\u2026 " + text)
+                return
+            setter(spinner_frame(st["i"]) + " " + text)
+            st["i"] += 1
+            try:
+                hidden = self.state() in ("iconic", "withdrawn")
+                st["job"] = self.after(1000 if hidden else 90, tick)
+            except tk.TclError:
+                st["on"] = False
+
+        def stop():
+            st["on"] = False
+            if st["job"]:
+                try:
+                    self.after_cancel(st["job"])
+                except (tk.TclError, ValueError):
+                    pass
+                st["job"] = None
+        tick()
+        return stop
+
+    def fx_count(self, key, start, end, setter, ms=500):
+        """count-up عدد از start به end با setter(int) (با Effects=Off فوری می‌رسد به end)."""
+        self.fx.run(("count", key), ms, lambda t: setter(count_value(start, end, t)))
+

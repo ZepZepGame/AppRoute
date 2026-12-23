@@ -1,0 +1,212 @@
+class TunnelStore:
+    """sm_data\\tunnel.json: اکانت‌ها، سابسکریپشن‌ها، گروه‌ها، روتینگ، تنظیمات هسته. thread-safe (RLock)."""
+    VERSION = 1
+
+    def __init__(self, path=None):
+        self.path = path or os.path.join(SM_DIR, "tunnel.json")
+        self.lock = threading.RLock()
+        self.data = self.default_data()
+        self.dpapi, self.broken = False, False        # 9C.11: tunnel.json با DPAPI رمز شده؟ / باز نشد (ذخیره قفل)
+
+    @staticmethod
+    def default_data():
+        return {"version": TunnelStore.VERSION, "accounts": [], "subs": [], "groups": [], "routing": {},
+                "core": {}, "default_account": "", "settings": {}, "guards": [], "blocked": [], "limits": [], "free_exe": [], "geo_me": {}, "presets": {}}
+
+    # --- ذخیره ---
+    def load(self):
+        raw = atomic_read_json(self.path, None)
+        if isinstance(raw, dict) and DPAPI_KEY in raw:
+            try:
+                raw = dpapi_unwrap(raw)
+                self.dpapi, self.broken = True, False
+            except ValueError:
+                raw, self.broken = None, True        # با این کاربر باز نمی‌شود: روی فایل چیزی نمی‌نویسیم
+        d = self.normalize(raw)
+        with self.lock:
+            self.data = d
+
+    @staticmethod
+    def normalize(raw):
+        d = TunnelStore.default_data()
+        if isinstance(raw, dict):
+            for k in d:
+                if k in raw and isinstance(raw[k], type(d[k])):
+                    d[k] = raw[k]
+        accts = []
+        for a in d["accounts"]:
+            if isinstance(a, dict):
+                accts.append(normalize_account(a))
+        d["accounts"] = accts
+        d["subs"] = [TunnelStore._norm_sub(s) for s in d["subs"] if isinstance(s, dict)]
+        d["groups"] = [g for g in d["groups"] if isinstance(g, dict)]
+        for k in ("guards", "blocked", "limits", "free_exe"):          # 9N: Guard/Block/Limit؛ X3: free_exe = «آزادِ قطعی» (فایل قدیمی بدون این کلیدها سالم لود می‌شه)
+            d[k] = [x for x in d[k] if isinstance(x, dict)]
+        return d
+
+    def save(self):
+        with self.lock:
+            if self.broken:
+                return False
+            try:
+                atomic_write_json(self.path, dpapi_wrap(self.data) if self.dpapi else self.data)
+                return True
+            except OSError:
+                return False
+
+    # --- اکانت‌ها ---
+    @property
+    def accounts(self):
+        return self.data["accounts"]
+
+    def get_account(self, aid):
+        with self.lock:
+            return next((a for a in self.accounts if a["id"] == aid), None)
+
+    def add_accounts(self, accts, mode="skip"):
+        """mode: skip = تکراری‌ها رد شن | replace = جایگزین (id و نتایج تست حفظ می‌شه). -> (added, skipped, replaced)"""
+        added = skipped = replaced = 0
+        with self.lock:
+            index = {account_key(a): a for a in self.accounts}
+            for a in accts:
+                a = normalize_account(a)
+                old = index.get(account_key(a))
+                if old is None:
+                    self.accounts.append(a)
+                    index[account_key(a)] = a
+                    added += 1
+                elif mode == "replace":
+                    keep = {k: old[k] for k in ("id", "delay_ms", "ping_ms", "last_test", "speed_down", "speed_up", "exit_ip",
+                                                "country", "isp", "dns_info", "test_kind", "group", "sub_id", "geo")}
+                    old.update(a)
+                    old.update(keep)
+                    replaced += 1
+                else:
+                    skipped += 1
+        return added, skipped, replaced
+
+    def remove_accounts(self, ids):
+        ids = set(ids)
+        with self.lock:
+            n = len(self.accounts)
+            self.data["accounts"] = [a for a in self.accounts if a["id"] not in ids]
+            if self.data["default_account"] in ids:
+                self.data["default_account"] = ""
+            return n - len(self.accounts)
+
+    def move_accounts(self, ids, delta):
+        ids = set(ids)
+        with self.lock:
+            lst = self.accounts
+            rng = range(len(lst)) if delta < 0 else range(len(lst) - 1, -1, -1)
+            for i in rng:
+                j = i + delta
+                if lst[i]["id"] in ids and 0 <= j < len(lst) and lst[j]["id"] not in ids:
+                    lst[i], lst[j] = lst[j], lst[i]
+
+    def set_default(self, aid):
+        with self.lock:
+            if self.get_account(aid):
+                self.data["default_account"] = aid
+
+    # --- سابسکریپشن ---
+    @staticmethod
+    def _norm_sub(s):
+        s.setdefault("id", uuid.uuid4().hex[:12])
+        s["name"] = str(s.get("name") or "Subscription")
+        s["url"] = str(s.get("url") or "")
+        s["enabled"] = bool(s.get("enabled", True))
+        s["ua"] = str(s.get("ua") or "")
+        s["filter"] = str(s.get("filter") or "")              # مثل v2rayN: regex include
+        s["exclude"] = str(s.get("exclude") or "")
+        try:
+            s["interval_min"] = max(0, int(s.get("interval_min") or 0))
+        except (TypeError, ValueError):
+            s["interval_min"] = 0
+        s["via"] = str(s.get("via") or "direct")               # direct | core | account:<id>
+        s["mode"] = "merge" if s.get("mode") == "merge" else "replace"
+        for k in ("last_update", "last_try", "used", "total", "expire", "count"):
+            try:
+                s[k] = int(s.get(k) or 0)
+            except (TypeError, ValueError):
+                s[k] = 0
+        s["last_error"] = str(s.get("last_error") or "")
+        return s
+
+    def add_sub(self, name, url, **kw):
+        s = self._norm_sub({"name": name, "url": url, **kw})
+        with self.lock:
+            self.data["subs"].append(s)
+        return s
+
+    def get_sub(self, sid):
+        with self.lock:
+            return next((s for s in self.data["subs"] if s["id"] == sid), None)
+
+    def remove_sub(self, sid, remove_accounts=False):
+        with self.lock:
+            self.data["subs"] = [s for s in self.data["subs"] if s["id"] != sid]
+            if remove_accounts:
+                self.remove_accounts([a["id"] for a in self.accounts if a["sub_id"] == sid])
+            else:
+                for a in self.accounts:
+                    if a["sub_id"] == sid:
+                        a["sub_id"] = ""
+
+    def apply_sub_update(self, sid, accts, userinfo=None, error=""):
+        """نتیجه‌ی دانلود رو اعمال می‌کنه. اکانت‌های دستی دست‌نخورده، اکانت همان (همان key) id و نتایج تستش را حفظ می‌کنه.
+        mode=replace: اکانت‌های قدیمی این ساب که دیگه توی لیست نیستن حذف می‌شن | merge: نگه داشته می‌شن.
+        -> (added, updated, removed, skipped_dups)"""
+        with self.lock:
+            sub = self.get_sub(sid)
+            if not sub:
+                return 0, 0, 0, 0
+            if error:
+                sub["last_error"] = error[:300]
+                return 0, 0, 0, 0
+            accts = filter_accounts(accts, sub["filter"], sub["exclude"])
+            mine = {account_key(a): a for a in self.accounts if a["sub_id"] == sid}
+            others = {account_key(a) for a in self.accounts if a["sub_id"] != sid}
+            added = updated = skipped = 0
+            seen = set()
+            for a in accts:
+                k = account_key(a)
+                if k in seen:
+                    continue
+                seen.add(k)
+                if k in others:
+                    skipped += 1
+                    continue
+                if k in mine:
+                    old = mine[k]
+                    keep = {x: old[x] for x in ("id", "delay_ms", "ping_ms", "last_test", "speed_down", "speed_up", "exit_ip",
+                                                "country", "isp", "dns_info", "test_kind", "group", "notes", "geo")}
+                    old.update(a)
+                    old.update(keep)
+                    old["sub_id"] = sid
+                    updated += 1
+                else:
+                    a["sub_id"] = sid
+                    self.accounts.append(a)
+                    added += 1
+            removed = 0
+            if sub["mode"] == "replace":
+                gone = [x["id"] for k, x in mine.items() if k not in seen]
+                removed = self.remove_accounts(gone)
+            sub["last_update"] = int(time.time())
+            sub["last_error"] = ""
+            sub["count"] = sum(1 for a in self.accounts if a["sub_id"] == sid)
+            if userinfo:
+                sub["used"] = userinfo.get("upload", 0) + userinfo.get("download", 0)
+                sub["total"] = userinfo.get("total", 0)
+                sub["expire"] = userinfo.get("expire", 0)
+            return added, updated, removed, skipped
+
+    def subs_due(self, now=None):
+        now = now or time.time()
+        with self.lock:
+            return [s for s in self.data["subs"] if s["enabled"] and s["interval_min"] > 0 and s["url"]
+                    and now - s["last_update"] >= s["interval_min"] * 60
+                    and now - s["last_try"] >= min(s["interval_min"] * 60, 300)]      # بعد از خطا حداقل 5 دقیقه صبر
+
+

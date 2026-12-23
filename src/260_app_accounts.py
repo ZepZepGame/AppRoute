@@ -1,0 +1,788 @@
+    # ---------- 7.3: نوار ابزار اکانت‌ها ----------
+    def acc_commands(self):
+        return (("Edit", self.acc_edit), ("Set as default", self.acc_set_default), ("Duplicate", self.acc_duplicate),
+                ("Delete", self.acc_delete),
+                ("Move up", lambda: self.acc_move(-1)), ("Move down", lambda: self.acc_move(1)),
+                ("Copy share link", self.acc_copy),
+                ("Full test", lambda: self.acc_full_test("selected")),
+                ("Full test (all)", lambda: self.acc_full_test("all")),
+                ("Set location...", self.acc_set_location),
+                ("Restrict program...", self.acc_restrict_program),
+                ("Programs on this account...", self.acc_programs), ("Use for proxy port", self.acc_proxy_use))
+
+    def acc_restrict_program(self):
+        """آیتم 1: برنامه(ها) را فقط به اکانت انتخاب‌شده محدود کن (لیست Programs یا هر exe دلخواه؛ بدون direct)."""
+        sel = self.acc_selected()
+        if not sel:
+            self.tun_status.config(text=fa_text('Select an account in the table first.'))
+            return "break"
+        acc = sel[0]
+        dlg = tk.Toplevel(self)
+        dlg.title(f"Restrict program to: {acc.get('name') or acc.get('address')}")
+        dlg.transient(self)
+        frm = ttk.Frame(dlg, padding=10)
+        frm.pack(fill="both", expand=True)
+        ttk.Label(frm, justify="left", text=fa_text('Select the programs that may connect only through this account (never direct; if the account fails their internet stays blocked, local/LAN is free).'), wraplength=420).pack(anchor="w")
+        lb = tk.Listbox(frm, selectmode="extended", height=12, width=60, exportselection=False)
+        lb.pack(fill="both", expand=True, pady=6)
+        entries = [(it["name"], it) for it in self.items]
+        extra = []                                            # exeهای انتخاب‌شده با Browse (خارج از لیست)
+        for name, it in entries:
+            lb.insert("end", name)
+
+        def browse():
+            for pth in filedialog.askopenfilenames(parent=dlg, filetypes=(("Programs", "*.exe"), ("All", "*.*"))):
+                key = traffic_app_key(os.path.normpath(pth))
+                if key not in extra:
+                    extra.append(key)
+                    lb.insert("end", "[exe] " + key)
+                    lb.selection_set("end")
+
+        def apply():
+            idx = lb.curselection()
+            if not idx:
+                dlg.destroy()
+                return
+            listed = [entries[i][1] for i in idx if i < len(entries)]
+            files = [extra[i - len(entries)] for i in idx if i >= len(entries)]
+            if not messagebox.askyesno("Restrict program", fa_text('Let {0} programs connect only through "{1}"?').format(len(idx), acc.get('name') or acc['address']), parent=dlg):
+                return
+            for it in listed:
+                if self.confirm_unguard(it, acc["id"], "", dlg):
+                    it.update(tunnel=acc["id"], proxy="")
+            if files:
+                self.guard_set(files, acc["id"])
+            self.log(f"restrict: {len(listed)} listed + {len(files)} exe -> account {str(acc['id'])[:6]}")
+            self.save_soon()
+            if self.core.running():
+                try:
+                    self.tunnel_sync()
+                except Exception as e:
+                    self.log(f"restrict: sync failed: {e}")
+            self.view_refresh()
+            self.tun_status.config(text=fa_text('Restricted: {0} programs -> {1}').format(len(idx), acc.get('name') or acc['address']))
+            dlg.destroy()
+        bar = ttk.Frame(frm)
+        bar.pack(fill="x")
+        ttk.Button(bar, text="Browse exe...", command=browse).pack(side="left")
+        ttk.Button(bar, text="Restrict", command=apply).pack(side="right")
+        ttk.Button(bar, text="Cancel", command=dlg.destroy).pack(side="right", padx=4)
+        self._center(dlg)
+        self._modal(dlg)
+        return "break"
+
+    def build_acc_toolbar(self, page, before):
+        tools = WrapBar(page)
+        tools.pack(fill="x", pady=(4, 0), before=before)
+
+        def drop(title, items):
+            mb = ttk.Menubutton(tools.add_group(), text=title)
+            m = tk.Menu(mb, tearoff=0)
+            for label, cmd in items:
+                m.add_command(label=label, command=cmd)
+            mb["menu"] = m
+            mb.pack(side="left")
+        drop("Add", (("Manual...", self.acc_add_manual), ("Paste text...", self.acc_paste_dialog), ("From clipboard", self.acc_paste),
+                     ("From file...", self.acc_from_file), ("v2rayN file (guiNDB.db / guiNConfig.json)...", self.acc_from_v2rayn),
+                     ("Subscription...", self.acc_add_sub)))
+        mba = ttk.Menubutton(tools.add_group(), text="Actions")                  # U12: ۱۱ دکمه‌ی نوار + Export شدند یک منو (همان موارد راست‌کلیک هم هست)
+        ma = tk.Menu(mba, tearoff=0)
+        for label, cmd in self.acc_commands():
+            ma.add_command(label=label, command=cmd)
+        ma.add_separator()
+        mex = tk.Menu(ma, tearoff=0)
+        for s, a in (("Selected", False), ("All", True)):
+            for t, k in (("clipboard", "text"), ("clipboard (base64)", "b64"), ("file...", "file")):
+                mex.add_command(label=f"{s} → {t}", command=lambda a=a, k=k: self.acc_export(a, k))
+        ma.add_cascade(label="Export", menu=mex)
+        mba["menu"] = ma
+        mba.pack(side="left")
+        drop("Select", [(t, lambda k=k: self.acc_select(k))
+                        for t, k in (("All", "all"), ("Invert", "invert"), ("None", "none"))])
+        mb = ttk.Menubutton(tools.add_group(), text="Test")                     # 7.5
+        tm = tk.Menu(mb, tearoff=0)
+        for title, kind in (("TCP ping", "tcp"), ("Real delay", "real")):
+            sub = tk.Menu(tm, tearoff=0)
+            for lab, scope in (("Selected", "selected"), ("Current view (filter / group)", "view"),
+                               ("All accounts", "all")):
+                sub.add_command(label=lab, command=lambda k=kind, s=scope: self.acc_test(k, s))
+            tm.add_cascade(label=title, menu=sub)
+        sub = tk.Menu(tm, tearoff=0)                                             # 7.6
+        for lab, scope in (("Selected", "selected"), ("Current view (filter / group)", "view"),
+                           ("All accounts (one by one)", "all")):
+            sub.add_command(label=lab, command=lambda s=scope: self.acc_speed(s))
+        tm.add_cascade(label="Speed test (download)", menu=sub)
+        sub = tk.Menu(tm, tearoff=0)                                             # 7.7
+        for lab, scope in (("Selected", "selected"), ("Current view (filter / group)", "view"),
+                           ("All accounts (one by one)", "all")):
+            sub.add_command(label=lab, command=lambda s=scope: self.acc_info(s))
+        tm.add_cascade(label="Info (exit IP / country / ISP / DNS)", menu=sub)
+        tm.add_separator()
+        tm.add_command(label="Cancel test", command=self.acc_test_cancel)
+        tm.add_separator()
+        tm.add_command(label="Sort by delay", command=self.acc_sort_delay)
+        tm.add_command(label="Sort by speed", command=self.acc_sort_speed)
+        tm.add_command(label="Select fastest", command=self.acc_select_fastest)
+        tm.add_command(label="Remove dead (timeouts)...", command=self.acc_remove_dead)
+        tm.add_separator()
+        tm.add_command(label="Test settings...", command=self.acc_test_settings)
+        mb["menu"] = tm
+        mb.pack(side="left")
+        ttk.Button(tools.add_group(), text="Auto groups...", command=self.acc_groups).pack(side="left")
+        self.failover_menu_build(tools.add_group())                                 # 9C.7
+        g = tools.add_group()
+        self.test_bar = ttk.Progressbar(g, length=110, mode="determinate")
+        self.test_bar.pack(side="left", padx=(0, 4))
+        self.test_cancel_btn = ttk.Button(g, text="Cancel", command=self.acc_test_cancel, state="disabled")
+        self.test_cancel_btn.pack(side="left")
+        g2 = tools.add_group()                                                   # V5: Full test (Stop + progress + step label)
+        self.ft_btn = ttk.Button(g2, text="Stop full test", command=self.acc_full_stop, state="disabled")
+        self.ft_btn.pack(side="left")
+        self.ft_bar = ttk.Progressbar(g2, length=110, mode="determinate", maximum=1000)
+        self.ft_bar.pack(side="left", padx=4)
+        self.ft_lbl = ttk.Label(g2, text="", width=48)
+        self.ft_lbl.pack(side="left")
+        self._ft = None
+
+    def acc_context(self, e):
+        tv = self.acc_tree
+        if tv.identify_region(e.x, e.y) == "heading":
+            return self.acc_column_menu(e)
+        row = tv.identify_row(e.y)
+        if row and row not in tv.selection():
+            tv.selection_set(row)
+        tv.focus_set()
+        m = tk.Menu(self, tearoff=0)
+        for label, cmd in self.acc_commands():
+            m.add_command(label=label, command=cmd)
+        single = tk.Menu(m, tearoff=0)
+        for label, cmd in (("TCP ping", lambda: self.acc_test("tcp", "selected")),
+                           ("Test delay", lambda: self.acc_test("real", "selected")),
+                           ("Speed test", lambda: self.acc_speed("selected")),
+                           ("Info (IP / location)", lambda: self.acc_info("selected")),
+                           ("Detect location (server)...", self.acc_detect_location)):
+            single.add_command(label=label, command=cmd)
+        sel = self.acc_selected()                                                  # W2: برنامه‌های متصل به این اکانت
+        if sel:
+            att = self.acc_apps_map().get(sel[0]["id"], [])
+            ap = tk.Menu(m, tearoff=0)
+            for n in att[:15]:
+                ap.add_command(label=n, state="disabled")
+            if not att:
+                ap.add_command(label="(none)", state="disabled")
+            ap.add_separator()
+            ap.add_command(label="Manage...", command=self.acc_programs)
+            m.add_cascade(label=f"Attached programs ({len(att)})", menu=ap)
+        m.add_cascade(label="Single tests", menu=single)
+        m.add_separator()
+        for label, cmd in (("Paste from clipboard", self.acc_paste), ("Select all", lambda: self.acc_select("all")),
+                           ("Export selected to file...", lambda: self.acc_export(False, "file"))):
+            m.add_command(label=label, command=cmd)
+        m.tk_popup(e.x_root, e.y_root)
+
+    def acc_sig(self):
+        with self.tstore.lock:
+            return hash((self.tstore.data.get("default_account"), json.dumps(self.tstore.accounts, sort_keys=True),
+                         tuple((i.get("id"), i.get("tunnel", ""), i.get("name")) for i in getattr(self, "items", []))))      # W2: ستون Programs با تغییر آیتم‌ها تازه شود
+
+    def acc_done(self, msg, save=True):
+        if save and not self.tstore.save():
+            msg = fa_text('Not saved! (tunnel.json)')
+        self._acc_sig = self.acc_sig()
+        self.acc_refresh()
+        self.tun_status.config(text=msg)
+        return "break"
+
+    def acc_selected(self, everything=False):
+        ids = self.acc_tree.get_children() if everything else self.acc_tree.selection()
+        return [a for a in map(self.tstore.get_account, ids) if a]
+
+    def acc_select(self, kind):
+        tv = self.acc_tree
+        rows, sel = tv.get_children(), set(tv.selection())
+        tv.selection_set(rows if kind == "all" else [r for r in rows if r not in sel] if kind == "invert" else [])
+        return "break"
+
+    def acc_set_default(self):
+        sel = self.acc_selected()
+        if sel:
+            self.tstore.set_default(sel[0]["id"])
+            self.acc_done(f"Default: {sel[0]['name']}")
+        return "break"
+
+    # ---------- 7.4: ادیت اکانت ----------
+    def acc_open_dialog(self, acct=None):
+        with self.tstore.lock:
+            groups = sorted({a["group"] for a in self.tstore.accounts if a["group"]})
+        dlg = AccountDialog(self, acct, groups)
+        self._center(dlg, 680)
+        self._modal(dlg)
+        return dlg.result
+
+    def acc_add_manual(self):
+        res = self.acc_open_dialog(None)
+        if not res:
+            return
+        added, skipped, _rep = self.tstore.add_accounts([res])
+        self.acc_done(f"Added: {res['name']}" if added else fa_text('This account already exists (duplicate)'))
+
+    def acc_edit(self):
+        sel = self.acc_selected()
+        if not sel:
+            return "break"
+        a = sel[0]
+        with self.tstore.lock:
+            snap = json.loads(json.dumps(a))
+        res = self.acc_open_dialog(snap)
+        if not res:
+            return "break"
+        with self.tstore.lock:
+            cur = self.tstore.get_account(a["id"])
+            if cur is None:
+                return "break"
+            res["id"] = cur["id"]
+            if account_key(res) != account_key(cur) or res["extra"] != cur["extra"]:      # سرور عوض شده: نتایج تست قدیمی بی‌اعتبارن
+                res.update(delay_ms=None, last_test=0, speed_down=None, speed_up=None, exit_ip="", country="", isp="",
+                           dns_info="", test_kind="", health_hist=[])
+                if (cur.get("geo") or {}).get("src") == "manual":
+                    res["geo"] = cur["geo"]
+                else:
+                    res["geo"] = {}
+            cur.clear()
+            cur.update(res)
+        self._tcfg = None                       # کانفیگ زنده باید دوباره ساخته بشه
+        self.acc_done(f"Saved: {res['name']}")
+        return "break"
+
+    def acc_set_location(self):
+        """T2.3: ویرایش دستی کشور (اولویت اول). خالی = پاک کردن ویرایش دستی."""
+        from tkinter import simpledialog
+        sel = self.acc_selected()
+        if not sel:
+            return "break"
+        v = simpledialog.askstring("Set location", fa_text('Country code (2 letters, e.g. DE, US, NL).\nEmpty = remove the manual edit'),
+                                   initialvalue=(account_geo(sel[0]) or {}).get("cc", ""), parent=self)
+        if v is None:
+            return "break"
+        v = v.strip().upper()
+        if v and v not in COUNTRIES:
+            messagebox.showwarning("Set location", fa_text('Unknown country code (two letters like DE, US, NL).'), parent=self)
+            return "break"
+        with self.tstore.lock:
+            for a in sel:
+                if v:
+                    a["geo"] = {"cc": v, "lat": None, "lon": None, "src": "manual", "ts": int(time.time())}
+                elif (a.get("geo") or {}).get("src") == "manual":
+                    a["geo"] = {}
+        return self.acc_done(f"Location: {v or 'auto'} ({len(sel)})")
+
+    def acc_detect_location(self):
+        """T2.3: کشور از IP سرور اکانت. آدرس سرور به سرویس بیرونی می‌ره پس فقط با تایید کاربر."""
+        sel = [a for a in self.acc_selected() if (a.get("geo") or {}).get("src") != "manual" and a.get("address")]
+        if not sel:
+            self.tun_status.config(text=fa_text('No account selected for location detection'))
+            return "break"
+        if not messagebox.askyesno(
+                "Detect location", fa_text('The server address of {0} accounts is sent to {1} to find the country (directly, not through the tunnel).\nIf you do not want your server addresses to leave: use "Info (IP)" (uses the account itself) or "Set location" by hand.\n\nContinue?').format(min(len(sel), 200), GEO_HOST),
+                icon="warning", parent=self):
+            return "break"
+        targets = [(a["id"], a["address"]) for a in sel][:200]
+        self.tun_status.config(text=f"Detect location 0/{len(targets)} ...")
+
+        def job():
+            out = []
+            for aid, host in targets:
+                try:
+                    out.append((aid, geo_lookup_server(host)))
+                except (OSError, CoreError, ValueError):
+                    out.append((aid, None))
+                time.sleep(0.25)
+            return out
+
+        def done(ok, res):
+            if not ok:
+                self.log(f"detect location failed: {mask_secret(str(res))[:150]}")
+                self.tun_status.config(text=fa_text('Detect location failed'))
+                return
+            n = 0
+            with self.tstore.lock:
+                for aid, g in res:
+                    a = self.tstore.get_account(aid)
+                    if a is not None and g and (a.get("geo") or {}).get("src") not in ("manual", "exit"):
+                        a["geo"] = g
+                        n += 1
+            self.acc_done(f"Location detected: {n}/{len(res)}")
+        self.run_bg(job, done)
+        return "break"
+
+    def acc_map(self, win):
+        """T3: نقشه‌ی آفلاین اکانت‌ها (مرزها از sm_data\\world.json؛ نبود = فقط شبکه). کلیک = انتخاب در جدول."""
+        land = world_rings(os.path.join(SM_DIR, "world.json"))      # T3.1: world.json (اگر باشد) وگرنه بلوب داخل کد
+        land = [r for r in land if isinstance(r, list) and len(r) >= 3]
+        try:
+            bbox = [(min(p[0] for p in r), min(p[1] for p in r), max(p[0] for p in r), max(p[1] for p in r)) for r in land]
+        except (TypeError, IndexError, ValueError):
+            land, bbox = [], []
+        groups, lost, state = {}, [], {"sig": None}
+        themes = {"dark": {"bg": "#10222f", "grid": "#1c3647", "land": "#2f4f4a", "edge": "#5d8078", "dot": "#10222f", "act": "white"},
+                  "light": {"bg": "#e6eff6", "grid": "#d0dde8", "land": "#c8d6c3", "edge": "#8fa58f", "dot": "#ffffff", "act": "#1d6fb8"}}
+        pref = {"light": bool(self.settings.get("map_light")), "pulse": bool(self.settings.get("map_pulse", True))}
+        pulse_r, pulse = (11, 12, 13, 14, 15, 14, 13, 12), {"i": 0}
+
+        def th():
+            return themes["light" if pref["light"] else "dark"]
+        bar = ttk.Frame(win)                 # win = صفحه‌ی تب Map در Tunnel (قبلا پنجره‌ی جدا)
+        bar.pack(fill="x")
+        show = ttk.Combobox(bar, values=("All", "Healthy", "Selected"), state="readonly", width=10)
+        show.set("All")
+        show.pack(side="left", padx=4, pady=3)
+        v_light, v_pulse = tk.BooleanVar(value=pref["light"]), tk.BooleanVar(value=pref["pulse"])
+        ttk.Checkbutton(bar, text="Light", variable=v_light, command=lambda: set_pref()).pack(side="left", padx=2)
+        ttk.Checkbutton(bar, text="Pulse", variable=v_pulse, command=lambda: set_pref()).pack(side="left", padx=2)
+        ttk.Button(bar, text="Reset view", command=lambda: reset()).pack(side="left", padx=4)
+        me_note = ttk.Label(bar, foreground="#b0502a")
+        me_note.pack(side="left", padx=4)
+        title_lbl = ttk.Label(bar)
+        title_lbl.pack(side="left", padx=8)
+
+        def load():
+            sel = set(self.acc_tree.selection())
+            with self.tstore.lock:
+                default = self.tstore.data.get("default_account")
+                accts = [dict(a) for a in self.tstore.accounts]
+                me = dict(self.tstore.data.get("geo_me") or {})
+            sig = (show.get(), default, sel, me, self.geo_me_reveal, [(a["id"], a.get("delay_ms"), account_geo(a)) for a in accts])
+            if sig == state["sig"]:
+                return False
+            state.update(sig=sig, sel=sel, default=default, me=me)
+            groups.clear()
+            lost.clear()
+            for a in accts:
+                g = account_geo(a)
+                if not g:
+                    lost.append(a["id"])
+                elif (show.get() == "All" or (show.get() == "Healthy" and (a.get("delay_ms") or 0) > 0)
+                      or (show.get() == "Selected" and a["id"] in sel)):
+                    groups.setdefault(g["cc"], (g["lat"], g["lon"], []))[2].append(a)
+            title_lbl.config(text=f"unlocated: {len(lost)}" + ("" if land else "  -  world.json not found"))
+            detect.config(text=f"Detect unlocated ({len(lost)})")
+            detect.state(["!disabled"] if lost else ["disabled"])
+            return True
+
+        def detect_lost():
+            self.acc_tree.selection_set([i for i in lost if self.acc_tree.exists(i)])
+            self.acc_detect_location()
+        detect = ttk.Button(bar, command=detect_lost)
+        detect.pack(side="left", padx=4)
+        ttk.Label(bar, text=fa_text('Green <500ms | Yellow <1500 | Red: slow/error | Gray: not tested | White ring: active | Blue: selected')).pack(side="right", padx=6)
+        cv = tk.Canvas(win, bg=th()["bg"], highlightthickness=0)
+        cv.pack(fill="both", expand=True)
+        try:
+            mv = [float(v) for v in self.settings.get("map_view", [1.0, 0.0, 0.0])][:3]
+            if len(mv) != 3:
+                raise ValueError(mv)
+        except (TypeError, ValueError):
+            mv = [1.0, 0.0, 0.0]
+        view = {"z": min(12.0, max(1.0, mv[0])), "x": mv[1], "y": mv[2], "drag": None}      # زوم/جابه‌جایی نشست قبل
+
+        def xy(lon, lat):
+            k = min(cv.winfo_width() / 360, cv.winfo_height() / 180) * view["z"]
+            return (cv.winfo_width() / 2 + lon * k + view["x"], cv.winfo_height() / 2 - lat * k + view["y"])
+
+        def draw(_e=None):
+            cv.delete("all")
+            w, h = cv.winfo_width(), cv.winfo_height()
+            for lon in range(-180, 181, 30):
+                cv.create_line(*xy(lon, 90), *xy(lon, -90), fill=th()["grid"])
+            for lat in range(-90, 91, 30):
+                cv.create_line(*xy(-180, lat), *xy(180, lat), fill=th()["grid"])
+            k = min(w / 360, h / 180) * view["z"]
+            ox, oy = w / 2 + view["x"], h / 2 + view["y"]
+            for ring, (x0, y0, x1, y1) in zip(land, bbox):          # T3.4: حلقه‌های خارج از صفحه رسم نمی‌شوند
+                if ox + x1 * k < 0 or ox + x0 * k > w or oy - y0 * k < 0 or oy - y1 * k > h:
+                    continue
+                cv.create_polygon([c for lon, lat in ring for c in (ox + lon * k, oy - lat * k)],
+                                  fill=th()["land"], outline=th()["edge"])
+            for cc, (lat, lon, accs) in groups.items():
+                ds = [a["delay_ms"] for a in accs if (a.get("delay_ms") or 0) > 0]
+                best = min(ds) if ds else 0
+                color = ("#3ecf6a" if 0 < best < 500 else "#f0c040" if 0 < best < 1500 else
+                         "#e25555" if best or any(a.get("last_test") for a in accs) else "#9aa4ab")
+                x, y = xy(lon, lat)
+                if not -20 <= x <= w + 20 or not -20 <= y <= h + 20:
+                    continue
+                active = any(a["id"] == state["default"] for a in accs)
+                if any(a["id"] in state["sel"] for a in accs):
+                    cv.create_oval(x - 14, y - 14, x + 14, y + 14, outline="#4fc3ff", width=2)
+                if active:      # حلقه‌ی پالس‌دار (pulse_tick)
+                    cv.create_oval(x - 11, y - 11, x + 11, y + 11, outline=th()["act"], width=1, tags="pulse")
+                cv.create_oval(x - 9, y - 9, x + 9, y + 9, fill=color, outline=th()["act"] if active else th()["dot"],
+                               width=3 if active else 1, tags=("dot", cc))
+                cv.create_text(x, y, text=str(len(accs)), font=("Segoe UI", 8, "bold"), tags=("dot", cc))
+            mp = geo_me_point(state.get("me"))          # P4: نشانگر «You» (موقعیت واقعی خود سیستم)
+            if mp:
+                x, y = xy(mp[1], mp[0])
+                if -20 <= x <= w + 20 and -20 <= y <= h + 20:
+                    cv.create_polygon(x, y - 12, x + 12, y, x, y + 12, x - 12, y, fill="#b46bff", outline="white", width=2, tags=("me",))
+                    cv.create_text(x, y + 23, text="You", fill="#5a2a99" if pref["light"] else "#e6d4ff",
+                                   font=("Segoe UI", 8, "bold"), tags=("me",))
+
+        def cc_at():
+            tags = cv.gettags("current")
+            return tags[1] if len(tags) > 1 and tags[0] == "dot" else ""
+
+        def me_hit():
+            return "me" in cv.gettags("current")
+
+        def hover(e):
+            cv.delete("tip")
+            cc = cc_at()
+            if not cc:
+                if me_hit():
+                    t = cv.create_text(e.x + 14, e.y + 14, anchor="nw", text=self.geo_me_text(state.get("me")), fill="black", tags="tip")
+                    cv.tag_raise(t, cv.create_rectangle(cv.bbox(t), fill="#fffbe6", tags="tip"))
+                return
+            accs = groups[cc][2]
+            text = f"{COUNTRIES[cc][0]} ({cc})\n" + "\n".join(
+                f"{a.get('name') or a.get('address')}  {a.get('protocol')}  {a.get('delay_ms') or '--'} ms" for a in accs[:8])
+            t = cv.create_text(e.x + 14, e.y + 14, anchor="nw", text=text, fill="black", tags="tip")
+            cv.tag_raise(t, cv.create_rectangle(cv.bbox(t), fill="#fffbe6", tags="tip"))
+
+        def press(e):
+            view["drag"] = (e.x, e.y)
+            cc = cc_at()
+            if cc:
+                ids = [a["id"] for a in groups[cc][2] if self.acc_tree.exists(a["id"])]
+                self.acc_tree.selection_set(ids)
+                if ids:
+                    self.acc_tree.see(ids[0])
+
+        def drag(e):
+            if view["drag"]:
+                dx, dy = e.x - view["drag"][0], e.y - view["drag"][1]
+                view["x"] += dx
+                view["y"] += dy
+                view["drag"] = (e.x, e.y)
+                cv.delete("tip")
+                cv.move("all", dx, dy)        # T3.4: جابه‌جایی ارزان؛ رسم کامل بعد از رها کردن
+
+        def release(_e=None):
+            if view["drag"]:
+                view["drag"] = None
+                draw()
+
+        def zoom(e):
+            f = 1.25 if e.delta > 0 else 0.8
+            z = min(12.0, max(1.0, view["z"] * f))
+            f = z / view["z"]
+            cx, cy = e.x - cv.winfo_width() / 2, e.y - cv.winfo_height() / 2
+            view.update(z=z, x=cx - (cx - view["x"]) * f, y=cy - (cy - view["y"]) * f)
+            draw()
+
+        def reset(_e=None):
+            view.update(z=1.0, x=0.0, y=0.0)
+            draw()
+        def me_menu(e):
+            pop = tk.Menu(win, tearoff=False)
+            pop.add_command(label="Show full IP in tooltip...", command=lambda: self.geo_me_reveal_ask() and state.update(sig=None))
+            pop.add_command(label="Hide full IP", command=lambda: (setattr(self, "geo_me_reveal", False), state.update(sig=None)))
+            pop.add_separator()
+            pop.add_command(label="Forget my location", command=lambda: (self.geo_me_forget(), state.update(sig=None)))
+            pop.tk_popup(e.x_root, e.y_root)
+
+        def menu(e):
+            cc = cc_at()
+            if not cc:
+                if me_hit():
+                    me_menu(e)
+                return
+            pop = tk.Menu(win, tearoff=False)
+            for a in groups[cc][2][:20]:
+                sub = tk.Menu(pop, tearoff=False)
+                for label, act in (("Use", self.acc_set_default), ("Test", lambda: self.acc_test("real", "selected")),
+                                   ("Set location...", self.acc_set_location)):
+                    def run(aid=a["id"], act=act):
+                        if self.acc_tree.exists(aid):      # ردیف ممکنه با فیلتر جدول مخفی باشه
+                            self.acc_tree.selection_set(aid)
+                            act()
+                    sub.add_command(label=label, command=run)
+                pop.add_cascade(label=a.get("name") or a.get("address"), menu=sub)
+            pop.tk_popup(e.x_root, e.y_root)
+
+        def set_pref():
+            pref.update(light=v_light.get(), pulse=v_pulse.get())
+            cv.config(bg=th()["bg"])
+            draw()
+
+        def pulse_tick():
+            """T3.2: پالس نقطه‌ی اکانت فعال؛ فقط وقتی پنجره دیده می‌شود و Pulse روشن است (بیکار = تایمر کند 1 ثانیه)."""
+            if not win.winfo_exists():
+                return
+            ids = cv.find_withtag("pulse") if pref["pulse"] and win.winfo_ismapped() else ()
+            if ids:
+                x0, y0, x1, y1 = cv.coords(ids[0])
+                cx, cy, r = (x0 + x1) / 2, (y0 + y1) / 2, pulse_r[pulse["i"] % len(pulse_r)]
+                pulse["i"] += 1
+                cv.coords(ids[0], cx - r, cy - r, cx + r, cy + r)
+            win.after(120 if ids else 1000, pulse_tick)
+
+        def closing(e):
+            if e.widget is win:       # ماندگاری زوم/جابه‌جایی و تم بین نشست‌ها
+                self.settings.update(map_light=pref["light"], map_pulse=pref["pulse"],
+                                     map_view=[round(view["z"], 3), round(view["x"], 1), round(view["y"], 1)])
+                try:
+                    self.save_soon()
+                except tk.TclError:       # کل برنامه دارد بسته می‌شود
+                    pass
+
+        def me_auto():
+            """کاملا خودکار: با باز شدن نقشه، با عوض شدن وضعیت مسیر مستقیم (هسته روشن/خاموش، Lockdown) و در صورت نبودن موقعیت هر 60 ثانیه موقعیت خود را می‌گیرد."""
+            ok, why = self.geo_me_path()
+            me_note.config(text="" if ok else why)
+            sig = (ok, bool(self.core.running()))
+            first = state.get("path") is None
+            changed = sig != state.get("path")
+            state["path"] = sig
+            if not ok:
+                return
+            now = time.time()
+            if changed or (not (state.get("me") or {}).get("cc") and now - state.get("me_try", 0) > 60):
+                state["me_try"] = now
+                self.geo_me_detect(force=changed and not first, done=lambda: state.update(sig=None))
+
+        def refresh():
+            if not win.winfo_exists():
+                return
+            if win.winfo_ismapped():          # فقط وقتی تب Map دیده می‌شود (بیکار = CPU صفر)
+                me_auto()
+                if load():
+                    draw()
+            win.after(1000, refresh)
+        cv.bind("<Configure>", draw)
+        cv.bind("<ButtonRelease-1>", release)
+        win.bind("<Destroy>", closing)
+        win.bind("<Unmap>", closing)          # ذخیره‌ی زوم/تم وقتی از تب خارج می‌شوی
+        cv.bind("<Motion>", hover)
+        cv.bind("<ButtonPress-1>", press)
+        cv.bind("<B1-Motion>", drag)
+        cv.bind("<MouseWheel>", zoom)
+        cv.bind("<Double-Button-1>", reset)
+        cv.bind("<Button-3>", menu)
+        refresh()
+        pulse_tick()
+        return win
+
+    def acc_dblclick(self, e):
+        if self.acc_tree.identify_region(e.x, e.y) == "cell":
+            self.after_idle(self.acc_edit)
+            return "break"
+
+    # ---------- 7.5: تست اکانت‌ها ----------
+    def test_cfg(self, key):
+        v = (self.tstore.data.get("settings") or {}).get(key)
+        return TEST_DEFAULTS[key] if v in (None, "") else v
+
+    def acc_scope(self, scope):
+        if isinstance(scope, (list, tuple, set)):                 # لیست id اکانت‌ها (مثلا همه‌ی اکانت‌های یک اشتراک)
+            return [a for a in (self.tstore.get_account(i) for i in scope) if a]
+        if scope == "selected":
+            return self.acc_selected()
+        if scope == "view":
+            return self.acc_selected(True)
+        with self.tstore.lock:
+            return list(self.tstore.accounts)
+
+    def acc_test(self, kind, scope):
+        """kind: tcp | real؛ scope: selected | view | all. همه‌ی کار توی thread پس‌زمینه؛ نتیجه‌ها یکی‌یکی توی UI میان."""
+        if self._test_busy:
+            self.tun_status.config(text=fa_text('A test is already running (press Cancel or wait)'))
+            return "break"
+        accts = self.acc_scope(scope)
+        if not accts:
+            self.tun_status.config(text=fa_text('No account selected for testing'))
+            return "break"
+        skipped_udp = 0
+        if kind == "tcp":
+            keep = [a for a in accts if a["protocol"] not in UDP_PROTOCOLS]
+            skipped_udp, accts = len(accts) - len(keep), keep
+            if not accts:
+                self.tun_status.config(text=fa_text('TCP ping is meaningless for Hysteria2/TUIC/WireGuard (UDP); use Real delay'))
+                return "break"
+        targets = [{"id": a["id"], "name": a["name"], "address": a["address"], "port": a["port"]} for a in accts]
+        url, tmo = self.test_cfg("test_url"), int(self.test_cfg("test_timeout_ms"))
+        tcp_tmo = int(self.test_cfg("tcp_timeout_ms")) / 1000.0
+        workers = TCP_PING_WORKERS if kind == "tcp" else max(1, int(self.test_cfg("test_concurrency")))
+        self._test_busy = True
+        self._test_cancel.clear()
+        self._test_stat = {"kind": kind, "n": len(targets), "done": 0, "ok": 0, "bad": 0, "udp": skipped_udp}
+        self.test_bar.config(maximum=len(targets), value=0)
+        self.test_cancel_btn.state(["!disabled"])
+        self.tun_status.config(text=f"Testing 0/{len(targets)} ...")
+
+        def job():
+            tags = skipped = clash = None
+            if kind == "real":
+                tags, skipped, clash = self.test_core_ready()
+
+            def one(t):
+                if kind == "tcp":
+                    return tcp_ping(t["address"], t["port"], tcp_tmo)
+                tag = tags.get(t["id"])
+                if not tag:
+                    raise UnsupportedAccount(skipped.get(t["id"], "unsupported"))
+                ms = clash.delay(tag, url, tmo)
+                if ms <= 0:
+                    raise CoreError("timeout")
+                return ms
+
+            def res(t, ok, val):
+                self._bgq.put((self.acc_test_result, (True, (kind, t["id"], ok, val))))
+            return run_parallel(targets, one, workers, self._test_cancel, res)
+        self.run_bg(job, self.acc_test_done)
+        return "break"
+
+    def acc_full_test(self, scope):
+        """آیتم 6: TCP ping -> Real delay -> Info (IP/لوکیشن) -> Speed، پشت‌سر هم؛ Cancel کل زنجیره را قطع می‌کند."""
+        if self._test_busy:
+            self.tun_status.config(text=fa_text('A test is already running (press Cancel or wait)'))
+            return "break"
+        if not self.acc_scope(scope):
+            self.tun_status.config(text=fa_text('No account selected for testing'))
+            return "break"
+        if getattr(self, "_ft", None):                                       # V5: یک Full test در جریان است
+            self.tun_status.config(text="Full test is already running (press Stop full test first)")
+            return "break"
+        scoped = self.acc_scope(scope)
+        steps = [("TCP ping", lambda: self.acc_test("tcp", scope)),
+                 ("Delay", lambda: self.acc_test("real", scope)),
+                 ("Info/IP/Location", lambda: self.acc_info(scope)),
+                 ("Speed", lambda: self.acc_speed(scope))]
+        ft = self._ft = {"i": 0, "n": len(steps), "names": [s[0] for s in steps], "stop": False,       # V5
+                         "ids": [a["id"] for a in scoped], "t0": time.time()}
+        self.log(f"full test: {scope} ({len(ft['ids'])} accounts)")
+        self.ft_btn.state(["!disabled"])
+        self.ft_bar["value"] = 0
+        self.ft_tick()
+
+        def finish(i):
+            stopped = i < len(steps)
+            with self.tstore.lock:
+                accs = [a for a in (self.tstore.get_account(x) for x in ft["ids"]) if a]
+                ok = sum(1 for a in accs if (a.get("delay_ms") or 0) > 0)
+                dead = sum(1 for a in accs if is_dead(a))
+            took = int(time.time() - ft["t0"])
+            if stopped:
+                msg = f"Full test stopped at step {i + 1}/{len(steps)} ({ft['names'][i]}) · OK {ok} · Dead {dead} · {took}s"
+            else:
+                msg = f"Full test finished: {ok} OK · {dead} dead of {len(accs)} · {took}s"
+            self._ft = None
+            self.ft_btn.state(["disabled"])
+            self.ft_bar["value"] = 0 if stopped else 1000
+            self.ft_lbl.config(text=msg)
+            self.tun_status.config(text=msg)
+            self.log(msg)
+            self.toast(msg)
+            self.mini_ctl_update_safe()
+
+        def run(i):
+            if self._ft is not ft:
+                return
+            if i >= len(steps) or ft["stop"] or self._test_cancel.is_set():
+                finish(i)
+                return
+            ft["i"] = i
+            self._test_cancel.clear()
+            steps[i][1]()
+            self.after(500, lambda: wait(i))
+
+        def wait(i):
+            if self._ft is not ft:
+                return
+            if self._test_busy:
+                self.after(500, lambda: wait(i))
+                return
+            if ft["stop"] or self._test_cancel.is_set():           # کاربر وسط مرحله Cancel زد
+                finish(i)
+                return
+            run(i + 1)
+        self.mini_ctl_update_safe()
+        run(0)
+        return "break"
+
+    def acc_full_stop(self):
+        """V5: Full test stop now; the running step ends and no later step starts."""
+        ft = getattr(self, "_ft", None)
+        if not ft:
+            return "break"
+        ft["stop"] = True
+        self._test_cancel.set()
+        self.ft_btn.state(["disabled"])
+        self.tun_status.config(text="Stopping full test ...")
+        return "break"
+
+    def ft_tick(self):
+        """V5: label + overall progress bar, only while a Full test runs (idle = no timer)."""
+        ft = getattr(self, "_ft", None)
+        if not ft:
+            return
+        st = getattr(self, "_test_stat", None) or {}
+        busy = bool(self._test_busy)
+        done, total = (st.get("done", 0), st.get("n", 0)) if busy else (0, 0)
+        frac = (ft["i"] + (done / total if total else 0.0)) / max(1, ft["n"])
+        try:
+            self.ft_bar["value"] = int(min(1.0, frac) * 1000)
+            self.ft_lbl.config(text=f"Full test: step {ft['i'] + 1}/{ft['n']} · {ft['names'][ft['i']]}"
+                                    + (f" · {done}/{total}" if total else " ..."))
+        except tk.TclError:
+            return
+        self.after(400, self.ft_tick)
+
+    def acc_test_result(self, ok, payload):                  # thread اصلی
+        kind, aid, good, val = payload
+        st = self._test_stat
+        with self.tstore.lock:
+            a = self.tstore.get_account(aid)
+            if a is not None:
+                apply_test_result(a, kind, val if good else 0)
+                if good:
+                    self.acc_msg.pop(aid, None)
+                else:
+                    self.acc_msg[aid] = test_fail_text(val)
+        st["done"] = st.get("done", 0) + 1
+        st["ok" if good else "bad"] = st.get("ok" if good else "bad", 0) + 1
+        self.test_bar["value"] = st["done"]
+        self.tun_status.config(text=f"Testing {st['done']}/{st['n']}   OK {st['ok']} · Dead {st['bad']}")
+        if not getattr(self, "_acc_refresh_pending", False):
+            self._acc_refresh_pending = True
+            self.after(400, self._acc_refresh_later)
+
+    def _acc_refresh_later(self):
+        self._acc_refresh_pending = False
+        txt = self.tun_status.cget("text")               # پیام نهایی (Done/Cancelled) پاک نشه
+        self.acc_refresh()
+        self.tun_status.config(text=txt)
+
+    def acc_test_done(self, ok, res):
+        self._test_busy = False
+        self.test_cancel_btn.state(["disabled"])
+        self._tcore_last = time.time()
+        self.after(int(self.test_cfg("test_core_idle_s")) * 1000 + 500, self.tcore_idle_check)
+        st = self._test_stat
+        if not ok:
+            self.log(f"test failed: {type(res).__name__}: {mask_secret(str(res))}")
+            self.test_bar["value"] = 0
+            self.tstore.save()
+            self.acc_done(fa_text('The test did not run'), save=False)
+            messagebox.showerror("Test", mask_secret(str(res)), parent=self)
+            return
+        cancelled = self._test_cancel.is_set() and st.get("done", 0) < st.get("n", 0)
+        extra = fa_text(' · UDP rejected {0}').format(st['udp']) if st.get("udp") else ""
+        best = fastest_account(self.acc_selected(True))
+        tail = f" · fastest {best['delay_ms']} ms ({best['name']})" if best else ""
+        self.acc_done(f"{'Cancelled' if cancelled else 'Done'}: {st['done']}/{st['n']} · OK {st['ok']} · Dead {st['bad']}{extra}{tail}")
+
+    def acc_test_cancel(self):
+        if self._test_busy:
+            self._test_cancel.set()
+            self.tun_status.config(text=fa_text('Cancelling (running tests will finish)...'))
+

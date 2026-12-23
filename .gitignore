@@ -1,0 +1,14 @@
+# Allow-list: everything is ignored unless listed here.
+/*
+!/.gitignore
+!/README.md
+!/src/
+!/build.bat
+!/build_exe.bat
+!/shortcut_manager.spec
+!/app.ico
+
+__pycache__/
+*.pyc
+*.bak
+*.tmp
