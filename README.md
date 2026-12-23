@@ -4,7 +4,7 @@ A Windows program and shortcut manager that sets the network route **per program
 
 مدیر برنامه و شورتکات برای ویندوز که برای **هر برنامه جداگانه** مسیر شبکه تعیین می‌کند. موتور آن sing-box 1.14.4 است.
 
-**Download / دانلود:** [Releases](https://github.com/alizabihi11318-arch/AppRoute/releases/latest) → `AppRoute.exe`
+**Download / دانلود:** [Releases](https://github.com/ZepZepGame/AppRoute/releases/latest) → `AppRoute.exe`
 Run as administrator / اجرا با دسترسی Administrator.
 
 [English](#english) | [فارسی](#فارسی)
