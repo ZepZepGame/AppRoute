@@ -381,7 +381,9 @@
                 self._flash = None
                 self.refresh_title()
                 if warn_inst:
-                    self.flash(fa_text('For a separate account per item: create Firefox with its own Profile or leave User data dir empty (Edit special shortcut)'), 12)
+                    msg = 'For a separate VPN account per item: give it its own profile folder in Edit special shortcut and sign in there once'
+                    FA_UI.setdefault(msg, 'برای اکانت جدا برای هر مورد: در ویرایش میانبر ویژه، پوشه‌ی پروفایل جدا بدهید و یک بار همان‌جا وارد شوید')
+                    self.flash(fa_text(msg), 12)
         except NeedAdmin as e:
             self._flash = None
             self.tunnel_drop(iid)
@@ -405,6 +407,7 @@
             px, ref = None, None                       # U27: Default = معمولی اجرا شود
             self.flash(fa_text('"{0}": the Default tunnel was not ready; started normally (without tunnel)').format(it['name']), 10)
         self.inst_firefox_clear(it)                       # U20: بلاک پروکسی قبلی Firefox اگر دیگر تونل اختصاصی نیست
+        self.inst_unisolate(it)                           # Chromium: برگشت به پروفایل اصلی (لاگین‌ها)
         cmd = build_command(self.expand_proxy(it["target"], px))
         env = None
         if px and legacy:
@@ -426,7 +429,18 @@
         link = it["target"].strip().strip('"')
         adv = adv_cfg(it)
         try:
-            if not adv_is_default(adv):
+            proc = None
+            # مرورگر Chromium نباید توکن Administrator خود برنامه را به ارث ببرد (لاگین‌های گوگل دیده نمی‌شدند)
+            if (IS_WIN and is_admin() and adv["run_as"] != "admin" and not link.lower().endswith((".lnk", ".url"))
+                    and os.path.basename(item_exe(it)).lower() in CHROMIUM_EXES):
+                try:
+                    proc = spawn_unelevated(cmd, cwd, adv_env(adv, env), _ADV_PRIO[adv["priority"]], _ADV_SHOW[adv["window"]])
+                    self.log(f"browser started as normal user: {it['name']!r}")
+                except OSError as e:
+                    self.log(f"browser as normal user failed for {it['name']!r}: {e}; starting the usual way")
+            if proc is not None:
+                pass
+            elif not adv_is_default(adv):
                 proc = adv_launch(adv, cmd, cwd, adv_env(adv, env), link)
             elif IS_WIN and env is None and link.lower().endswith((".lnk", ".url")) and os.path.isfile(link):
                 proc = shell_start(link, cwd)

@@ -682,6 +682,9 @@ foreach($p in $env:SM_LNKS.Split('|')){
     CHANGES_TEXT = (
         "What's new\n"
         "\n"
+        "Version 2.1\n"
+        "• Fixed: Google / Gmail accounts looked signed out when Chrome (or another Chromium browser) was started from the app. Browsers now start with normal user rights.\n"
+        "\n"
         "Tunnel\n"
         "• sing-box core inside the app (TUN, per-program routing, Lockdown, Verify/Diagnose).\n"
         "• Tunnel entire system (final route = chosen account/group) and System proxy / PAC.\n"

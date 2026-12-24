@@ -371,11 +371,12 @@
         o = sp.get("opts") or {}
         if sp["kind"] == "firefox":
             return bool(o.get("profile"))
+        if sp["kind"] == "chromium":              # کپی پروفایل لاگین‌ها را می‌پراند: فقط پوشه‌ی دستی کاربر پورت اختصاصی می‌گیرد
+            return bool(o.get("user_data_dir")) or bool(
+                re.search(r"--user-data-dir[= ]", self.ISO_RE.sub("", it.get("target", ""))))
         if re.search(r"--user-data-dir[= ]", it.get("target", "")):
             return True
-        if sp["kind"] == "vscode":                 # بدون User data dir دستی: پوشهٔ ایزولهٔ خودکار (همیشه، بدون تیک)
-            return True
-        return sp["kind"] == "chromium" and bool(chromium_root(sp.get("exe", "")))
+        return sp["kind"] == "vscode"             # بدون User data dir دستی: پوشهٔ ایزولهٔ خودکار (همیشه، بدون تیک)
 
     def inst_port(self, it):
         """پورت loopback اختصاصی آیتم (پایدار: از hash از id، تصادم و پورت اشغال‌شده رد می‌شود)."""
@@ -475,6 +476,20 @@
                 self.inst_firefox(it, None)
             except ProxyError:
                 pass
+
+    def inst_unisolate(self, it):
+        """Chromium بدون User Data dir دستی: فلگ‌هایی که نسخه‌های قبلی در Target ذخیره کرده‌اند (پوشه‌ی کپی + پروکسی) برداشته شود."""
+        sp = it.get("special")
+        if not isinstance(sp, dict) or sp.get("kind") != "chromium" or self.inst_on(it):
+            return
+        old = it.get("target", "")
+        t = self.ISO_RE.sub("", old)
+        if t != old or "--force-webrtc-ip-handling-policy=disable_non_proxied_udp" in t:
+            t = self.INST_FLAG_RE.sub("", t)
+        if t != old:
+            it["target"] = t
+            self.log(f"isolated profile removed from Target of {it.get('name')!r}; the normal browser profile is used")
+            self.save_soon()
 
     def inst_prepare(self, it):
         """قبل Start: فلگ‌های پروکسی اختصاصی (و پوشه‌ی ایزوله / user.js) را آماده می‌کند (تشخیص Running با آرگومان‌های Target همان می‌ماند)."""

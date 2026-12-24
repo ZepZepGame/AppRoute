@@ -178,7 +178,7 @@ def set_dpi_awareness():
 DPI_AWARE = set_dpi_awareness()
 NO_WINDOW = 0x08000000 if IS_WIN else 0
 
-APP_VERSION = "2.0"
+APP_VERSION = "2.1"
 APP_DIR = app_dir()
 SM_DIR = os.path.join(DATA_ROOT, "sm_data")      # داده‌های زمان اجرا: tunnel.json / ai.json / core / cfg / logs
 
