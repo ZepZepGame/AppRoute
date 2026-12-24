@@ -13,7 +13,7 @@ SPECIAL_FIELDS = {
     "chromium": [("profile", "Profile", "profile"), ("url", "Open URL", "text"),
                  ("app_mode", "App mode (window without tabs, needs URL)", "check"),
                  ("new_window", "New window", "check"), ("incognito", "Incognito / InPrivate", "check"),
-                 ("user_data_dir", "Separate User Data dir (optional; empty = automatic isolated profile)", "dir")],
+                 ("user_data_dir", "Separate User Data dir (optional; empty = your normal browser profile)", "dir")],
     "firefox": [("profile", "Profile", "profile"), ("url", "Open URL", "text"),
                 ("private", "Private window", "check"), ("no_remote", "Run separate instance (-no-remote)", "check")],
     "telegram": [("workdir", "Data folder (-workdir)", "dir"), ("many", "Allow many instances (-many)", "check")],
@@ -25,6 +25,8 @@ SPECIAL_FIELDS = {
 }
 
 
+FA_UI.setdefault("Separate User Data dir (optional; empty = your normal browser profile)",
+                 "پوشه‌ی داده‌ی جدا (اختیاری؛ خالی = پروفایل معمولی مرورگر)")
 SPECIAL_EXES.update({k + ".exe": v for k, v in {
     "opera": ("chromium", "Opera"), "steam": ("steam", "Steam"), "unity": ("unity", "Unity Editor"),
     "obs64": ("obs", "OBS Studio"), "explorer": ("explorer", "Explorer"), "cmd": ("cmd", "Command Prompt"),
