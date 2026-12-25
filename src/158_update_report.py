@@ -1,5 +1,6 @@
 # ---------- 9C.13: آپدیت و گزارش خطا (منطق بدون UI؛ بی‌صدا تا آدرس داده نشود) ----------
-UPDATE_DEFAULTS = {"update_url": "", "report_url": "", "update_check_days": 1, "update_last_check": 0,
+UPDATE_URL_DEFAULT = "https://github.com/ZepZepGame/AppRoute/releases/latest/download/update.json"
+UPDATE_DEFAULTS = {"update_url": UPDATE_URL_DEFAULT, "report_url": "", "update_check_days": 1, "update_last_check": 0,
                    "update_skip": "", "report_opt_in": False}
 DEFAULT_SETTINGS.update(UPDATE_DEFAULTS)
 REPORT_DIR_NAME = "reports"

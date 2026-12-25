@@ -126,10 +126,10 @@
         return bool(a or l)
 
     def guard_apply(self):
-        self._gd_sig = repr(self.guard_apps()) + self.tunnel_all_sig() + self.sysproxy_sig()
+        self._gd_sig = repr(self.guard_apps()) + self.tunnel_all_sig() + self.sysproxy_sig() + self.wide_rules_sig()
         if self.engine() != "builtin":
             raise ProxyError(fa_text('Guard/Block works only with the Built-in engine.'))
-        if self.guards_active() or self.tunnel_live or self.lockdown_on() or self.monitor_wanted() or self.tunnel_all_on():
+        if self.guards_active() or self.tunnel_live or self.lockdown_on() or self.monitor_wanted() or self.tunnel_all_on() or self.wide_rules_sig():
             self.tunnel_sync()
         else:
             self.tunnel_drop()
@@ -146,7 +146,7 @@
         if getattr(self, "_gd_busy", False) or not self.admin or self.engine() != "builtin":
             return
         empty = repr(([], []))
-        sig = repr(self.guard_apps()) + self.tunnel_all_sig() + self.sysproxy_sig()
+        sig = repr(self.guard_apps()) + self.tunnel_all_sig() + self.sysproxy_sig() + self.wide_rules_sig()
         need_start = ((sig != empty or self.monitor_wanted() or self.tunnel_all_on()) and self.core.state == "stopped"
                       and time.time() >= getattr(self, "_gd_retry", 0))
         if sig == self.__dict__.setdefault("_gd_sig", empty) and not need_start:
@@ -266,6 +266,15 @@
         if changed:
             self.tstore.save()
 
+    # UI3-9: واژه‌های ثابت پنجره‌ی حد مصرف؛ مقدار ذخیره‌شده همیشه انگلیسی می‌ماند
+    for _en, _fa in (("total", "کل"), ("app", "برنامه"), ("account", "اکانت"), ("day", "روز"), ("month", "ماه"),
+                     ("warn", "هشدار"), ("block", "قطع اینترنت"), ("ok", "عادی"), ("REACHED", "رسیده به حد")):
+        FA_UI.setdefault(_en, _fa)
+    del _en, _fa
+
+    def limit_word(self, english):
+        return fa_text(english) if get_lang() == "fa" else english
+
     def limits_dialog(self):
         dlg = tk.Toplevel(self)
         dlg.title("Traffic limits")
@@ -286,8 +295,11 @@
             for lim in self._tl("limits"):
                 used = self.limit_used(lim, self._tr_sum, self._tr_out)
                 tv.insert("", "end", iid=str(lim.get("id")), values=(
-                    lim.get("scope"), self.limit_label(lim), lim.get("period"), fmt_bytes(lim.get("bytes")),
-                    lim.get("action"), fmt_bytes(used), "REACHED" if lim.get("fired") else "ok"))
+                    self.limit_word("account" if lim.get("scope") == "out" else lim.get("scope")),
+                    fa_text(self.limit_label(lim)) if self.limit_label(lim) in ("All traffic", "Direct", "Manual proxy") else self.limit_label(lim),
+                    self.limit_word(lim.get("period")),
+                    fmt_bytes(lim.get("bytes")), self.limit_word(lim.get("action")), fmt_bytes(used),
+                    self.limit_word("REACHED" if lim.get("fired") else "ok")))
 
         def remove():
             ids = set(tv.selection())
@@ -310,17 +322,19 @@
         dlg.title("Add limit")
         dlg.transient(parent)
         dlg.grab_set()
-        v_scope, v_target = tk.StringVar(value="total"), tk.StringVar()
-        v_per, v_amt, v_unit, v_act = (tk.StringVar(value="month"), tk.StringVar(value="10"),
-                                       tk.StringVar(value="GB"), tk.StringVar(value="warn"))
+        scopes, periods, actions = ({self.limit_word(w): w for w in words}            # UI3-9: متن نمایشی -> مقدار ذخیره
+                                    for words in (("total", "app", "account"), ("day", "month"), ("warn", "block")))
+        v_scope, v_target = tk.StringVar(value=self.limit_word("total")), tk.StringVar()
+        v_per, v_amt, v_unit, v_act = (tk.StringVar(value=self.limit_word("month")), tk.StringVar(value="10"),
+                                       tk.StringVar(value="GB"), tk.StringVar(value=self.limit_word("warn")))
         accts = [("Direct", "direct"), ("Manual proxy", MANUAL_TAG)] + [
             (a.get("name") or a.get("address") or a["id"][:6], "acct-" + a["id"]) for a in self.tstore.data.get("accounts", [])]
         apps_known = sorted({k for k in set(self._tr_sum) | set(self.traffic.counter.snapshot()) if k != UNKNOWN_APP})
         r = 0
-        for lbl, w in (("Scope", ttk.Combobox(dlg, textvariable=v_scope, values=("total", "app", "account"), state="readonly")),
+        for lbl, w in (("Scope", ttk.Combobox(dlg, textvariable=v_scope, values=tuple(scopes), state="readonly")),
                        ("Target", ttk.Combobox(dlg, textvariable=v_target, width=46)),
-                       ("Per", ttk.Combobox(dlg, textvariable=v_per, values=("day", "month"), state="readonly")),
-                       ("Limit", None), ("Action", ttk.Combobox(dlg, textvariable=v_act, values=("warn", "block"), state="readonly"))):
+                       ("Per", ttk.Combobox(dlg, textvariable=v_per, values=tuple(periods), state="readonly")),
+                       ("Limit", None), ("Action", ttk.Combobox(dlg, textvariable=v_act, values=tuple(actions), state="readonly"))):
             ttk.Label(dlg, text=lbl).grid(row=r, column=0, sticky="w", padx=8, pady=4)
             if w is None:
                 f = ttk.Frame(dlg)
@@ -334,7 +348,7 @@
             r += 1
 
         def scope_changed(*_):
-            sc = v_scope.get()
+            sc = scopes.get(v_scope.get(), "total")
             tgt.configure(state="disabled" if sc == "total" else "normal",
                           values=apps_known if sc == "app" else [a[0] for a in accts] if sc == "account" else [])
             v_target.set("")
@@ -342,7 +356,7 @@
         scope_changed()
 
         def ok():
-            sc = v_scope.get()
+            sc = scopes.get(v_scope.get(), "total")
             try:
                 amt = float(v_amt.get().replace(",", "."))
                 assert amt > 0
@@ -361,8 +375,8 @@
                     messagebox.showerror("Limit", fa_text('Select an account.'), parent=dlg)
                     return
             lim = {"id": uuid.uuid4().hex[:8], "scope": "out" if sc == "account" else sc, "key": key,
-                   "period": v_per.get(), "bytes": int(amt * (1024 ** 3 if v_unit.get() == "GB" else 1024 ** 2)),
-                   "action": v_act.get(), "fired": ""}
+                   "period": periods.get(v_per.get(), "month"), "bytes": int(amt * (1024 ** 3 if v_unit.get() == "GB" else 1024 ** 2)),
+                   "action": actions.get(v_act.get(), "warn"), "fired": ""}
             with self.tstore.lock:
                 self._tl("limits").append(lim)
             self.tstore.save()
@@ -426,8 +440,13 @@
     def build_traffic_tab(self, parent):
         self._tr_sum, self._tr_out, self._tr_t, self._tr_busy = {}, {}, 0.0, False
         self._tr_map, self._tr_sort = {}, ("total", True)
-        bar = WrapBar(parent)
-        bar.pack(fill="x", padx=8, pady=(8, 4))
+        parent.configure(style="Page.TFrame")                  # UI2-4: همان قاب‌ها و فاصله‌ی Programs/Tunnel
+        head = ttk.Frame(parent, style="Panel.TFrame", padding=6)
+        head.pack(fill="x", padx=8, pady=(8, 4))
+        bar = WrapBar(head)
+        bar.pack(fill="x")
+        body = ttk.Frame(parent, style="Panel.TFrame", padding=6)
+        body.pack(fill="both", expand=True, padx=8, pady=(4, 8))
         g1, g2, g3 = bar.add_group(), bar.add_group(), bar.add_group()
         self.tr_q, self.tr_f = tk.StringVar(), tk.StringVar(value="All")
         ttk.Label(g1, text="Search").pack(side="left")
@@ -436,6 +455,7 @@
         cb = ttk.Combobox(g2, textvariable=self.tr_f, state="readonly", width=12,
                           values=("All", "Active now", "Guarded", "Free", "Blocked"))
         cb.pack(side="left")
+        self.i18n_combo(cb, self.tr_f, ("All", "Active now", "Guarded", "Free", "Blocked"))      # UI3-9
         cb.bind("<<ComboboxSelected>>", lambda e: self.traffic_redraw())
         b1 = ttk.Button(g3, text="Restrict to VPN...")
         b1.configure(command=lambda: self.tr_ref_menu(b1.winfo_rootx(), b1.winfo_rooty() + b1.winfo_height()))
@@ -449,8 +469,8 @@
         mb_more["menu"] = mm = tk.Menu(mb_more, tearoff=0)
         mm.add_command(label="Limits...", command=self.limits_dialog)
         mb_more.pack(side="left", padx=2)
-        foot = ttk.Frame(parent)                                   # گزارش سه‌خطیِ اسکرول‌پذیر
-        foot.pack(side="bottom", fill="x", padx=8, pady=(0, 6))
+        foot = ttk.Frame(body)                                     # گزارش سه‌خطیِ اسکرول‌پذیر
+        foot.pack(side="bottom", fill="x", pady=(6, 0))
         self.tr_tot = ttk.Treeview(foot, columns=[c[0] for c in self.TR_SUM_COLS], show="headings", height=3,
                                    selectmode="none")
         for c, t, w in self.TR_SUM_COLS:
@@ -461,8 +481,8 @@
         self.tr_tot.configure(yscrollcommand=sb.set)
         sb.pack(side="right", fill="y")
         self.tr_tot.pack(side="left", fill="x", expand=True)
-        wrap = ttk.Frame(parent)
-        wrap.pack(fill="both", expand=True, padx=8, pady=4)
+        wrap = ttk.Frame(body)
+        wrap.pack(fill="both", expand=True)
         self.tr_tree = tv = ttk.Treeview(wrap, columns=[c[0] for c in self.TR_COLS], show="headings", selectmode="extended")
         for c, t, w in self.TR_COLS:
             tv.heading(c, text=t, command=lambda cc=c: self.tr_sort_by(cc))
@@ -528,7 +548,7 @@
 
     def traffic_redraw(self):
         rows, today = self.traffic_rows()
-        q, f = self.tr_q.get().strip().lower(), self.tr_f.get()
+        q, f = self.tr_q.get().strip().lower(), ui_canon(self.tr_f.get())
         rows = [r for r in rows if (not q or q in r["name"].lower() or q in r["path"])
                 and (f == "All" or (f == "Active now" and r["conns"]) or f == r["status"]
                      or (f == "Free" and r["status"] == "Direct"))]        # «Direct» زیر Free دیده می‌شود

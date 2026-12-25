@@ -2,6 +2,7 @@ class App(tk.Tk):
     def __init__(self):
         super().__init__()
         install_edit_support(self)
+        rtl_native_install(self)                   # تایپ فارسی در همه‌ی کادرهای متنی (180b)
         menu_fg_install()                          # منوها با کلیک بیرون بسته شوند (Mini)
         self.title("AppRoute")
 
@@ -106,7 +107,7 @@ class App(tk.Tk):
         except Exception as e:
             self.log(f"update init failed: {type(e).__name__}: {e}")
         try:
-            self.after(4000, self.quick_check_startup)     # Y7: چک اولیه‌ی یک‌پنجره‌ای (فقط اگر مشکلی باشد)
+            self.after(4000, self.auto_connect_startup)     # AC1 + Y7: اتصال خودکار یا چک اولیه‌ی یک‌پنجره‌ای
         except Exception as e:
             self.log(f"quick check init failed: {type(e).__name__}: {e}")
 

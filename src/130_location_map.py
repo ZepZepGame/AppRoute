@@ -185,7 +185,21 @@ def world_rings(path=None):
     return rings
 
 
+_CC_CACHE = {}
+
+
 def cc_from_name(name):
+    """نتیجه‌ی حدس کشور کش می‌شود (با هزاران اکانت، تکرار regex جدول را قفل می‌کرد)."""
+    try:
+        return _CC_CACHE[name]
+    except KeyError:
+        if len(_CC_CACHE) > 100000:
+            _CC_CACHE.clear()
+        cc = _CC_CACHE[name] = _cc_guess(name)
+        return cc
+
+
+def _cc_guess(name):
     """حدس کشور از نام اکانت: پرچم ایموجی، نام کشور (انگلیسی/فارسی)، یا مخفف دوحرفی بزرگ (DE). نامعلوم = ""."""
     s = str(name or "")
     for f in re.findall("[\U0001F1E6-\U0001F1FF]{2}", s):

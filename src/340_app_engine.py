@@ -47,6 +47,7 @@
             threading.Thread(target=unpack_xray, daemon=True).start()
         self.after(4000, self.core_upgrade_check)
         self.after(1000, self._core_watch)
+        self.busy_start()                                   # ساعت شنی «صبر کن» (158a/376)
         self.after(3000, self.sysproxy_watch)               # P6: System proxy ویندوز (اعمال/پاک‌کردن با وضعیت هسته)
         self.traffic = TrafficCollector(self.core, StatsStore(os.path.join(SM_DIR, "stats.db")), log=self.log)
         self.traffic.start()                              # 9N/N1: شمارش ترافیک به تفکیک برنامه
@@ -157,6 +158,12 @@
     def tunnel_import_file(self, path, mode="skip"):
         with open(path, "rb") as f:
             text = f.read(8000000).decode("utf-8-sig", "replace")
+        if is_wireguard_conf(text):                 # اسم اکانت = اسم فایل؛ خطا با دلیلش نمایش داده می‌شود
+            acct = parse_wireguard_conf(text, os.path.splitext(os.path.basename(path))[0])
+            added, skipped, replaced = self.tstore.add_accounts([acct], mode)
+            self.tstore.save()
+            self.log(f"IMPORT wireguard conf: +{added} skipped={skipped} replaced={replaced}")
+            return added, skipped, replaced, []
         return self.tunnel_import_text(text, mode)
 
     def tunnel_import_v2rayn(self, path, mode="skip"):
@@ -184,12 +191,60 @@
         if via == "direct":
             return None
         aid = via[8:] if via.startswith("account:") else self.tstore.data.get("default_account")
-        tags, _skipped, clash = self.test_core_ready()
+        tags, _skipped, clash = self.test_core_ready(keep=True)
         if aid not in tags:
             raise RuntimeError(fa_text('The download account was not found or is unusable (set a normal account as default for "core")'))
         self._tcore_last = time.time()
         clash.select("proxy-select", tags[aid])
         return f"http://127.0.0.1:{self.tcore.session['mixed_port']}"
+
+    def sub_fetch_any(self, sub, url, ua, limit_s=300):
+        """thread پس‌زمینه: اشتراک را مستقیم و بعد با تک‌تک اکانت‌ها (سالم‌ها اول) می‌گیرد.
+        -> (accts, errs, headers) یا None."""
+        def parsed(proxy):
+            text, hdr = fetch_url(url, ua, timeout=8, proxy_url=proxy)
+            accts, errs = parse_text_blob(text)
+            return (accts, errs, hdr) if accts else None          # صفحه‌ی فیلتر = بدون اکانت
+
+        def rank(a):
+            d = a.get("delay_ms") or 0
+            return (0, d) if d > 0 else (2 if a.get("last_test") else 1, 0)
+        if sub.get("via", "direct") != "direct":
+            try:
+                found = parsed(None)
+                if found:
+                    return found
+            except Exception:
+                pass
+        with self.tstore.lock:
+            accounts = [(a["id"], a.get("name") or a.get("address"), rank(a)) for a in self.tstore.accounts]
+        accounts.sort(key=lambda x: x[2])
+        end = time.time() + limit_s
+        FA_UI.setdefault("Subscription is blocked; trying tunnel {0} of {1}...", "اشتراک مسدود است؛ امتحان تونل {0} از {1}...")
+        for n, (aid, name, _rank) in enumerate(accounts, 1):
+            if time.time() > end:
+                self.log(f"sub fallback {sub['name']!r}: time limit after {n - 1} accounts")
+                break
+            msg = fa_text("Subscription is blocked; trying tunnel {0} of {1}...").format(n, len(accounts))
+            self._bgq.put((lambda m: self.tun_status.config(text=m), (msg,)))
+            try:
+                with self._sel_lock:
+                    tags, _skipped, clash = self.test_core_ready(keep=True)
+                    if aid not in tags:
+                        continue
+                    self._tcore_last = time.time()
+                    clash.select("proxy-select", tags[aid])
+                    found = parsed(f"http://127.0.0.1:{self.tcore.session['mixed_port']}")
+            except (CoreError, ConfigError) as e:             # هسته‌ی تست بالا نمی‌آید: ادامه بی‌فایده است
+                self.log(f"sub fallback: test core failed: {mask_secret(str(e))[:200]}")
+                break
+            except Exception:
+                continue
+            if found:
+                sub["_via_now"] = name                      # ستون «وضع»
+                self.log(f"sub fallback {sub['name']!r}: downloaded through account {name!r}")
+                return found
+        return None
 
     def sub_update_async(self, sid, on_done=None):
         """دانلود + پارس توی thread؛ اعمال نتیجه توی thread اصلی. on_done(sub, stats_or_None, error_str)."""
@@ -201,22 +256,34 @@
         url, ua = sub["url"], sub["ua"] or SUB_UA
 
         def work():
-            if sub.get("via", "direct") == "direct":
-                text, hdr = fetch_url(url, ua)
-            else:
-                with self._sel_lock:
-                    text, hdr = fetch_url(url, ua, proxy_url=self.sub_proxy_url(sub))
-            accts, errs = parse_text_blob(text)
-            if not accts:
-                raise ValueError(fa_text('The response had no valid account'))     # لیست قبلی پاک نشه
+            sub.pop("_via_now", None)
+            try:
+                if sub.get("via", "direct") == "direct":
+                    text, hdr = fetch_url(url, ua)
+                else:
+                    with self._sel_lock:
+                        text, hdr = fetch_url(url, ua, proxy_url=self.sub_proxy_url(sub))
+                    via = sub.get("via", "")
+                    aid = via[8:] if via.startswith("account:") else self.tstore.data.get("default_account")
+                    used = self.tstore.get_account(aid) or {}
+                    sub["_via_now"] = used.get("name") or used.get("address") or "?"
+                accts, errs = parse_text_blob(text)
+                if not accts:
+                    raise ValueError(fa_text('The response had no valid account'))     # لیست قبلی پاک نشه
+            except Exception as first:                  # آدرس فیلتر است: با تونل‌های موجود امتحان شود
+                found = self.sub_fetch_any(sub, url, ua)
+                if not found:
+                    raise first
+                accts, errs, hdr = found
             return accts, errs, parse_userinfo(hdr.get("subscription-userinfo", ""))
 
         def done(ok, res):
             self._sub_busy.discard(sid)
-            if sub.get("via", "direct") != "direct":
+            if sub.get("via", "direct") != "direct" or self.tcore is not None:
                 self.after(int(self.test_cfg("test_core_idle_s")) * 1000 + 500, self.tcore_idle_check)
             if ok:
                 accts, errs, ui = res
+                sub["got_via"] = sub.pop("_via_now", "")       # "" = لینک مستقیم در دسترس بود
                 stats = self.tstore.apply_sub_update(sid, accts, ui)
                 self.log(f"SUB update {sub['name']!r}: +{stats[0]} ~{stats[1]} -{stats[2]} dup={stats[3]} bad={len(errs)}")
                 self.sub_quota_warn(sub)
@@ -774,9 +841,50 @@
         """Y1: Manual proxy و گروه‌های Auto غیر از Best automatic زیر «Advanced route...» می‌روند (فقط نمایش)."""
         return ref == "manual" or (str(ref).startswith(GROUP_PREFIX) and ref != group_ref({"id": self.AUTO_ALL_ID}))
 
+    def tunnel_pick_dialog(self, items, command_for, radio_var=None):
+        """لیست کامل اکانت‌ها با جستجو (items = [(برچسب, ref)])."""
+        FA_UI.setdefault("Choose account", "انتخاب اکانت")
+        dlg = tk.Toplevel(self)
+        dlg.title(fa_text("Choose account"))
+        dlg.transient(self)
+        frm = ttk.Frame(dlg, padding=10)
+        frm.pack(fill="both", expand=True)
+        q = tk.StringVar()
+        ent = EditEntry(frm, q, width=55)
+        ent.pack(fill="x")
+        lb = tk.Listbox(frm, height=18, width=60, exportselection=False)
+        lb.pack(fill="both", expand=True, pady=6)
+        shown = []
+
+        def fill(*_a):
+            text = q.get().strip().lower()
+            shown[:] = [x for x in items if text in x[0].lower()]
+            lb.delete(0, "end")
+            if shown:
+                lb.insert("end", *[label for label, _ref in shown])
+                lb.selection_set(0)
+
+        def ok(_e=None):
+            sel = lb.curselection()
+            if not sel:
+                return
+            ref = shown[sel[0]][1]
+            dlg.destroy()
+            if radio_var is not None:
+                radio_var.set(ref)
+            command_for(ref)()
+
+        q.trace_add("write", fill)
+        fill()
+        lb.bind("<Double-Button-1>", ok)
+        dlg.bind("<Return>", ok)
+        dlg.bind("<Escape>", lambda e: dlg.destroy())
+        self._center(dlg, 480)
+        self._modal(dlg, ent)
+
     def tunnel_choice_color(self, ref):
         """سبز = سریع (<500ms)، زرد = کندتر، قرمز = تست شکست‌خورده، None = تست‌نشده/Default/Free."""
-        a = next((x for x in self.tstore.data.get("accounts", []) if x.get("id") == ref), None)
+        a = self.tstore.get_account(ref)
         if not a:
             return None
         d = a.get("delay_ms") or 0
@@ -820,8 +928,15 @@
         only_loose = list(groups) == [""]                      # بدون هیچ اشتراک: همان لیست تخت
         for key, (title, items) in sorted(groups.items(), key=lambda g: (g[0] == "", self.natural_key(g[1][0]))):
             sub = menu if only_loose else tk.Menu(menu, tearoff=0)
-            for label, ref in items:
+            top = items[:30]                      # منوی ویندوز با هزاران آیتم قفل می‌کند؛ مرتب‌شده: سالم‌ها اول
+            top += [x for x in items[30:] if x[1] == current]
+            for label, ref in top:
                 add(sub, label, ref)
+            if len(items) > 30:
+                FA_UI.setdefault("All accounts ({0})...", "همه‌ی اکانت‌ها ({0})...")
+                sub.add_separator()
+                sub.add_command(label=fa_text("All accounts ({0})...").format(len(items)),
+                                command=lambda i=items: self.tunnel_pick_dialog(i, command_for, radio_var))
             if not only_loose:
                 mark = "\u25CF " if any(ref == current for _l, ref in items) else ""
                 green = sum(self.tunnel_choice_color(ref) == "#1a8f3c" for _l, ref in items)      # MN6
@@ -876,6 +991,25 @@
             except Exception as e:
                 self.log(f"free: sync failed: {e}")
 
+    def scoped_rules(self):
+        """RL: قانون‌های «کل سیستم» و «برنامه‌های انتخابی» (لیست خالی = غیرفعال)."""
+        with self.tstore.lock:
+            rules = list((self.tstore.data.get("routing") or {}).get("rules") or [])
+        return [r for r in rules if r.get("scope") == "all" or (r.get("scope") == "apps" and r.get("apps"))]
+
+    def rule_apps_opts(self):
+        """RL6: مسیر آیتم‌هایی که قانون scope=apps انتخابشان کرده."""
+        ids = {i for r in self.scoped_rules() for i in r.get("apps") or []}
+        return {it["id"]: dict(self.tunnel_entries(it), inbound_only=self.inst_on(it))
+                for it in self.items if it["id"] in ids}
+
+    def wide_rules_sig(self):
+        """RL3: "" = لازم نیست TUN برای قانون‌ها روشن شود؛ وگرنه امضای قانون‌ها (تغییر مسیر برنامه = همگام‌سازی)."""
+        if (getattr(self, "_user_off", False) or not self.admin or self.engine() != "builtin"
+                or not self.scoped_rules() or not self.core.installed()):
+            return ""
+        return "rules" + json.dumps([self.scoped_rules(), self.rule_apps_opts()], sort_keys=True)
+
     def tunnel_sync(self):
         """کانفیگ هسته رو با self.tunnel_live هماهنگ می‌کنه: فقط rule-set، یا بالا آوردن/ری‌استارت هسته."""
         if not self.admin:
@@ -928,6 +1062,7 @@
                 idle.append({"id": i["id"], "account": iref, "direct_extra": i.get("direct_extra", "")})
         opts["idle_apps"] = idle
         opts["inst_apps"] = self.inst_apps()                    # U19
+        opts["rule_apps"] = self.rule_apps_opts()               # RL6
         opts["always_free"] = self.free_paths()                # X3: Release = «آزادِ قطعی» (direct صریح، اول از همهٔ قانون‌ها)
         opts["dns_account"] = self.tstore.data.get("default_account") or ""
         try:
@@ -997,7 +1132,7 @@
         if not self.tunnel_live:
             self.killswitch_release()
             # Lockdown: بدون هسته هیچ برنامه‌ای اینترنت نداره، پس بیکار هم روشن می‌مونه
-            if self.guards_active() or self.tunnel_all_on():
+            if self.guards_active() or self.tunnel_all_on() or self.wide_rules_sig():
                 try:
                     self.tunnel_sync()
                 except Exception as e:

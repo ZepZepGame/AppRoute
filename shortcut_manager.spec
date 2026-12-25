@@ -12,7 +12,7 @@ opt = lambda name: os.path.join(SPECPATH, name) if os.path.isfile(os.path.join(S
 
 a = Analysis(['shortcut_manager.pyw'], pathex=[SPECPATH],
              datas=[(p, '.') for p in [opt('core.zip'), opt('xray.zip')] if p],
-             hiddenimports=['cryptography.hazmat.primitives.ciphers.aead'],
+             hiddenimports=['cryptography.hazmat.primitives.ciphers.aead', 'zxingcpp', 'segno', 'pypdf', 'xml.etree.ElementTree'],
              excludes=['numpy', 'matplotlib', 'PIL', 'scipy', 'pandas'])
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, a.binaries, a.datas, [],

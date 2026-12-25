@@ -20,14 +20,15 @@
             d.update(peak=0.0, total=0.0, down=0.0, up=0.0, cap=0.0)
             self.tdash_gauge_to(0.0)
             return
-        self._tdash_down.append(max(0.0, float(down)))
-        self._tdash_up.append(max(0.0, float(up)))
+        down, up = smooth_speed(d["down"], down), smooth_speed(d["up"], up)      # نمونه‌ی خام هر ثانیه می‌پرد
+        self._tdash_down.append(down)
+        self._tdash_up.append(up)
         del self._tdash_down[:-SPARK_SAMPLES], self._tdash_up[:-SPARK_SAMPLES]
         peak = max(max(self._tdash_down), max(self._tdash_up), 1.0)
         # سقف مقیاس = بیشترین سرعتی که تا حالا دیده شده (میانگین ۳ نمونه تا یک جهش لحظه‌ای مقیاس را خراب نکند)
         recent = [a + b for a, b in zip(self._tdash_down[-3:], self._tdash_up[-3:])]
         cap = max(d.get("cap", 0.0), sum(recent) / len(recent), 131072.0)
-        d.update(peak=peak, down=float(down), up=float(up), total=float(down) + float(up), cap=cap)
+        d.update(peak=peak, down=down, up=up, total=down + up, cap=cap)
         self.tdash_gauge_to(min(1.0, d["total"] / cap))
 
     def top_app_icon(self, size):
@@ -40,17 +41,32 @@
                 if key == UNKNOWN_APP or traffic_app_name(key) in ("sing-box.exe", "xray.exe"):
                     continue
                 rate = s["speed_up"] + s["speed_down"]
-                if rate >= 20480:
+                if rate >= 5120:
                     rates[key] = rate
-        if not rates:
+        if col is None or not self.core.running():
             self._top_app = None
             return None
-        best = max(rates, key=rates.get)
+        # آیکون نپرد: برنامه‌ی تازه باید 3 ثانیه جلو بماند و برنامه‌ی قبلی تا 4 ثانیه بعد از آرام شدن می‌ماند (زمانی؛ تعداد رسم مهم نیست)
+        now = time.monotonic()
         old = getattr(self, "_top_app", None)
-        if old in rates and rates[best] < rates[old] * 1.25:     # بین دو برنامه‌ی نزدیک به هم چشمک نزند
-            best = old
-        self._top_app = best
-        return self.mini_app_icon(best, traffic_app_name(best), size)[0]
+        big = {k: r for k, r in rates.items() if r >= 20480}
+        best = max(big, key=big.get) if big else None
+        if old in rates:
+            self._top_seen = now
+        if old is None or now - self._top_seen > 4:
+            old, self._top_next = best, None
+            self._top_seen = now
+        elif best is None or best == old or big[best] < rates.get(old, 0) * 1.25:
+            self._top_next = None
+        elif self._top_next is None or self._top_next[0] != best:
+            self._top_next = (best, now)
+        elif now - self._top_next[1] >= 3:
+            old, self._top_next = best, None
+            self._top_seen = now
+        self._top_app = old
+        if old is None:
+            return None
+        return self.mini_app_icon(old, traffic_app_name(old), size)[0]
 
     def tdash_gauge_to(self, new):
         """گیج نرم به مقدار جدید می‌رسد (Effects=Off فوری)؛ بدون انیمیشن جاری تایمری وجود ندارد."""
@@ -76,20 +92,21 @@
             return min(ok, key=lambda a: a["delay_ms"]) if ok else None
         return self.tstore.get_account(ref)
 
-    def tdash_flag(self, cc):
+    def tdash_flag(self, cc, width=22):
         cc = str(cc or "").upper()[:2]
         if not cc:
             return None
-        if cc not in self._tdash_flags:
+        key = (cc, width)
+        if key not in self._tdash_flags:
             img = None
             try:
-                px = flag_pixels(cc, 22)
+                px = flag_pixels(cc, width)
                 if px:
                     img = tk.PhotoImage(master=self, data=base64.b64encode(rgba_png(px[0], px[1], px[2])))
             except Exception:
                 img = None
-            self._tdash_flags[cc] = img
-        return self._tdash_flags[cc]
+            self._tdash_flags[key] = img
+        return self._tdash_flags[key]
 
     def tdash_state(self):
         """-> (level, متن بنر، اکانت|None)."""
@@ -147,14 +164,14 @@
             x_right = W - 8
             if show_gauge:                                                     # گیج نیم‌دایره (راست)
                 gx1, gx0, gy0, gy1 = x_right, x_right - 54, H - 8 - 54 + 14, H - 8 + 14
-                cv.create_arc(gx0, gy0, gx1, gy1, start=180, extent=-180, style="arc", outline=pal["border"], width=6)
+                box = (gx0, gy0, gx1, gy1)
+                cv.create_line(gauge_points(box, 0, 1), fill=pal["border"], width=6)
                 frac = max(0.0, min(1.0, d["g"]))
                 down, up = d["down"], d["up"]                  # دانلود آبی از چپ، آپلود قرمز از راست (g = سهم کل، انیمیشن‌دار)
                 part = frac / (down + up) if down + up > 0 else 0.0
-                if down * part > 0.004:
-                    cv.create_arc(gx0, gy0, gx1, gy1, start=180, extent=-180 * down * part, style="arc", outline=pal["accent"], width=6)
-                if up * part > 0.004:
-                    cv.create_arc(gx0, gy0, gx1, gy1, start=0, extent=180 * up * part, style="arc", outline="#e5484d", width=6)
+                for pts, color in ((gauge_points(box, 0, down * part), pal["accent"]), (gauge_points(box, 1 - up * part, 1), "#e5484d")):
+                    if pts:
+                        cv.create_line(pts, fill=color, width=6)
                 cv.create_text((gx0 + gx1) / 2, H - 6, text=fmt_speed(d["total"]), fill=pal["dim"], font=(fam, fs - 1), anchor="s")
                 icon = self.top_app_icon(20)
                 if icon is not None:

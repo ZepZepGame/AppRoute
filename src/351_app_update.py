@@ -1,5 +1,8 @@
     # ---------- 9C.13: آپدیت برنامه و گزارش خطا (منطق در 158_update_report) ----------
     def upd_init(self):
+        if not str(self.settings.get("update_url") or "").strip():     # UP1: تنظیم خالیِ نسخه‌های قبلی
+            self.settings["update_url"] = UPDATE_URL_DEFAULT
+            self.save_soon()
         self.upd_hook_sync()
         self.after(8000, self.upd_auto)
 

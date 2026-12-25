@@ -2,10 +2,16 @@
     def refresh_tree(self, select=None):
         sel = select or (self.tree.selection()[0] if self.tree.selection() else None)
         self.tree.delete(*self.tree.get_children())
+        for it in self.items:                                 # ردیف‌های مخفی (فیلتر/گروه) هم پاک شوند
+            if self.tree.exists(it["id"]):
+                self.tree.delete(it["id"])
         self._row_img.clear()
         for it in self.items:
             self.tree.insert("", "end", iid=it["id"], tags=("idle",),
                              values=(it["name"], "", "", "", "", "", it["target"], it["start_in"], it.get("notes", "")))
+        picked = self.get(select) if select else None
+        if picked and self.settings.get("group_apps"):        # آیتم تازه/انتخاب‌شده داخل گروه بسته نماند
+            self.__dict__.setdefault("_groups_open", set()).add(self.group_key(picked))
         self.apply_tag_filter()
         if sel and self.tree.exists(sel):
             self.tree.selection_set(sel)
@@ -29,14 +35,93 @@
 
     def apply_tag_filter(self):
         keep = [i["id"] for i in self.items if self.item_visible(i)]
+        keep, self._group_info = self.group_layout(keep)
         keep_set = set(keep)
-        for it in self.items:
-            if it["id"] not in keep_set and self.tree.exists(it["id"]):
-                self.tree.detach(it["id"])
+        hidden = [i["id"] for i in self.items if i["id"] not in keep_set and self.tree.exists(i["id"])]
+        if hidden:
+            self.tree.selection_remove(*hidden)               # Delete/Kill روی ردیف نادیده اثر نکند
+            self.tree.detach(*hidden)
         for iid in keep:
             if self.tree.exists(iid):
                 self.tree.reattach(iid, "", "end")
+        self.group_names()
         return len(keep)
+
+    # ---------- NW2: شورتکات‌های یک برنامه در یک ردیف (پیش‌فرض خاموش) ----------
+    FA_UI.setdefault("Group the same program in one row", "شورتکات‌های یک برنامه در یک ردیف")
+
+    def group_key(self, it):
+        try:
+            path = exe_from_target(os.path.expandvars(str(it.get("target") or "")))
+        except Exception:
+            return ""
+        name = str(path or "").replace("/", "\\").rsplit("\\", 1)[-1].lower()
+        return name if name.endswith(".exe") else ""
+
+    def group_layout(self, keep):
+        """-> (ردیف‌های دیده‌شده به ترتیب، {id: (نقش، تعداد مخفی)}). هنگام فیلتر/جستجو گروه‌بندی نمی‌شود.
+        گروه بسته: ردیف اول + عضوهای در حال اجرا."""
+        if not self.settings.get("group_apps") or getattr(self, "tag_filter", "") or getattr(self, "search_q", ""):
+            return keep, {}
+        members = {}
+        for it in self.items:
+            key = self.group_key(it)
+            if key:
+                members.setdefault(key, []).append(it["id"])
+        by_id = {i: k for k, ids in members.items() if len(ids) > 1 for i in ids}
+        opened = self.__dict__.setdefault("_groups_open", set())
+        out, info, done = [], {}, set()
+        for iid in keep:
+            key = by_id.get(iid)
+            if not key:
+                out.append(iid)
+            elif key not in done:
+                done.add(key)
+                lead, rest = members[key][0], members[key][1:]
+                shown = rest if key in opened else [i for i in rest if self.states.get(i) == "running"]
+                info[lead] = ("open" if key in opened else "closed", len(rest) - len(shown))
+                info.update((i, ("member", 0)) for i in shown)
+                out += [lead] + shown
+        return out, info
+
+    def group_label(self, it):
+        role, n = getattr(self, "_group_info", {}).get(it["id"], ("", 0))
+        if role == "closed":
+            return f"▸ {it['name']}" + (f"  (+{n})" if n else "")
+        if role == "open":
+            return f"▾ {it['name']}"
+        return f"    {it['name']}" if role == "member" else it["name"]
+
+    def group_names(self):
+        for it in self.items:
+            if self.tree.exists(it["id"]):
+                self.tree.set(it["id"], "name", self.group_label(it))
+
+    def group_is_lead(self, iid):
+        return getattr(self, "_group_info", {}).get(iid, ("", 0))[0] in ("open", "closed")
+
+    def group_marker_hit(self, e, iid):
+        """کلیک روی نشان ▸/▾ اول ستون نام."""
+        if not self.group_is_lead(iid) or self.col_name_at(e.x) != "name":
+            return False
+        bb = self.tree.bbox(iid, "name")
+        return bool(bb) and e.x - bb[0] < 24
+
+    def group_toggle(self, iid):
+        it = self.get(iid)
+        if not it or not self.group_is_lead(iid):
+            return
+        self.close_editor(True)
+        self.__dict__.setdefault("_groups_open", set()).symmetric_difference_update({self.group_key(it)})
+        self.apply_tag_filter()
+        self.grid_view.request()
+
+    def set_grouping(self, on):
+        self.settings["group_apps"] = bool(on)
+        self.close_editor(True)
+        self.apply_tag_filter()
+        self.grid_view.request()
+        self.save_soon()
 
     def set_tag_filter(self, tag):
         self.tag_filter = (tag or "").strip().casefold()
@@ -80,6 +165,22 @@
 
     def cooldown_left(self, it):
         return max(0, it.get("cooldown_until", 0) - time.time())
+
+    def toggle_no_cooldown(self):
+        """CD1: خاموش/روشن کردن دائمی کول‌داون برای برنامه‌های انتخاب‌شده."""
+        items = self.selected_items()
+        if not items:
+            return
+        off = not all(i.get("no_cooldown") for i in items)
+        for it in items:
+            if off:
+                it["no_cooldown"] = True
+                it["cooldown_until"] = 0
+            else:
+                it.pop("no_cooldown", None)
+        self.save()
+        self.update_rows()
+        self.log(f"cooldown: {'disabled' if off else 'enabled'} for {len(items)} program(s)")
 
     def cooldown_fraction(self, it):
         """سهم باقی‌مونده‌ی کول‌داون بین 0 و 1 (9B.5). داده‌ی قدیمی: کل = max(مدت پیش‌فرض، باقی‌مونده)."""
@@ -333,6 +434,7 @@
                 changed.append(iid)                     # 10.6: هایلایت fade بعد از این حلقه
             counts[st] += 1
             left = self.cooldown_left(it)
+            self.tree.set(iid, "name", self.group_label(it))
             self.tree.set(iid, "status", status_chip(st, pulse))
             self.tree.set(iid, "elapsed", fmt(now - it["run_start"]) if st == "running" else "")
             self.tree.set(iid, "cooldown", cooldown_bar(self.cooldown_fraction(it), fmt(left)) if st in ("cooldown", "soon") else "")
@@ -348,6 +450,11 @@
                 self.fw_remove(it)      # برنامه بسته شده -> قانون‌های فایروالش پاک بشن
             elif it.get("fw") and st == "running":
                 self.fw_cover_tree(it)
+        if self.settings.get("group_apps"):                  # NW2: عضو در حال اجرا بیرون از گروه بسته دیده شود
+            sig = tuple(i["id"] for i in self.items if self.states.get(i["id"]) == "running")
+            if sig != getattr(self, "_group_sig", None) and not getattr(self, "_dnd", None):
+                self._group_sig = sig
+                self.apply_tag_filter()
         if changed:
             self.row_flash(changed)
         if self._dirty:
@@ -465,6 +572,9 @@
         if not d:
             return None
         if not d["on"]:                     # درگ نبود، کلیک ساده‌ست
+            if self.group_marker_hit(e, d["iid"]):
+                self.group_toggle(d["iid"])
+                return None
             if d.get("was") and self.tree.identify_row(e.y) == d["iid"] and self.col_name_at(e.x) == "name":
                 iid = d["iid"]
                 self.rename_later(iid, lambda: self.edit_cell(iid, "name"))
@@ -509,6 +619,7 @@
                 self.mini_toast(msg, sec)
         except Exception:
             pass
+        self.busy_sync()                                # ساعت شنی همین حالا، پیش از کارِ قفل‌کننده
 
     def cell_click(self, e, iid):
         if self.tree.identify_row(e.y) != iid:
@@ -564,7 +675,7 @@
             return
         iid = self.tree.identify_row(e.y)
         col = self.col_name_at(e.x)
-        if not iid:
+        if not iid or self.group_marker_hit(e, iid):
             return
         if col == "name" or region == "tree":
             self.activate(iid)
@@ -843,6 +954,9 @@
         it = self.get(iid)
         self.v_row_proxy.set(it.get("proxy", "") if it else "")
         self.v_row_tunnel.set(it.get("tunnel", "") if it else "")
+        if getattr(self, "v_row_nocd", None) is not None:                  # CD1
+            sel = self.selected_items()
+            self.v_row_nocd.set(bool(sel) and all(i.get("no_cooldown") for i in sel))
         running = [self.states.get(i["id"]) == "running" for i in self.selected_items()]      # MN3 (0 = Start, 1 = Kill)
         self.row_menu.entryconfigure(0, state="disabled" if running and all(running) else "normal")
         self.row_menu.entryconfigure(1, state="normal" if any(running) else "disabled")
@@ -970,11 +1084,38 @@
             messagebox.showerror(fa_text('Delete'), fa_text('This program\'s "tunnel only" lock was not removed. Run the manager as Administrator.'))
             return False
         self.items.remove(it)
+        self.rules_forget(it["id"])
         for d in (self.procs, self.grace, self.pids, self.first_ct, self.states, self.owned, self.launch,
                   self.watch, self.miss, self._app_cache, self._ignore, self._last_rc):
             d.pop(it["id"], None)
         self.job_close(it["id"])
         return True
+
+    @staticmethod
+    def _rule_key(r):
+        return (r.get("type"), r.get("value"), r.get("action"))
+
+    def rules_forget(self, iid):
+        """RL10: id حذف‌شده از قانون‌ها پاک می‌شود؛ برای Undo یادش می‌ماند. قانون خالی غیرفعال می‌ماند."""
+        hit = []
+        with self.tstore.lock:
+            for r in (self.tstore.data.get("routing") or {}).get("rules") or []:
+                if r.get("scope") == "apps" and iid in (r.get("apps") or []):
+                    r["apps"] = [x for x in r["apps"] if x != iid]
+                    hit.append(self._rule_key(r))
+        if hit:
+            self.__dict__.setdefault("_rule_refs", {})[iid] = hit
+            self.tstore.save()
+
+    def rules_restore(self, iid):
+        keys = self.__dict__.get("_rule_refs", {}).pop(iid, None)
+        if not keys:
+            return
+        with self.tstore.lock:
+            for r in (self.tstore.data.get("routing") or {}).get("rules") or []:
+                if r.get("scope") == "apps" and self._rule_key(r) in keys and iid not in r.get("apps", []):
+                    r["apps"] = r.get("apps", []) + [iid]
+        self.tstore.save()
 
     def history_step(self, back=True):
         self.mini_guard()           # M6.1: ممکن است دیالوگ تایید نشان دهد
@@ -995,6 +1136,7 @@
         unlocked = []
         for i in added:
             i.update(fw=False, run_start=0, run_manual=False)
+            self.rules_restore(i["id"])
             if i.get("strict"):
                 try:
                     self.lock_apply(i)

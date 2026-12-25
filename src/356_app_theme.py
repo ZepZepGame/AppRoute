@@ -67,6 +67,14 @@
         if tree is not None:
             self.theme_tree_tags(tree)
         self.menubar_colors()                                   # 10.9
+        stack = [self]                                          # ND1: تیک منوهای ازقبل‌ساخته‌شده هم دیده شود
+        while stack:
+            w = stack.pop()
+            stack.extend(w.winfo_children())
+            if w.winfo_class() == "Menu":
+                self.menu_colors(w)                             # UI3-5
+        self.theme_level_tags()                                 # UI3-1
+        self.button_icons()                                     # UI3-4
         grid = getattr(self, "grid_view", None)
         if grid is not None:
             try:
@@ -86,6 +94,62 @@
                 self.update_rows()
             except Exception as e:
                 self.log(f"theme refresh: {type(e).__name__}")
+
+    def theme_level_tags(self):
+        """UI3-1: رنگ وضعیت جدول اکانت‌ها، ترافیک و لاگ هسته با تم هماهنگ می‌شود."""
+        pal = getattr(self, "_pal", None)
+        if not pal:
+            return
+        c = level_colors(pal["mode"])
+        txt = getattr(self, "clog_text", None)
+        try:
+            if txt is not None:
+                txt.tag_configure("warn", foreground=c["mid"])
+                txt.tag_configure("error", foreground=c["bad"])
+            # جدول‌ها: نقطه‌ی رنگی در ستون اول؛ متن ردیف همان رنگ عادی تم
+            k = max(1.0, self.winfo_fpixels("1i") / 96.0)
+            dots = self.__dict__.setdefault("_dot_imgs", {})
+            for name, tags in (("acc_tree", (("good", "good"), ("mid", "mid"), ("bad", "bad"))),
+                               ("tr_tree", (("Guarded", "good"), ("Direct", "mid"), ("Blocked", "bad")))):
+                tv = getattr(self, name, None)
+                if tv is None:
+                    continue
+                tv.configure(show="tree headings")
+                tv.column("#0", width=int(40 * k), minwidth=int(40 * k), stretch=False)
+                for tag, level in tags:
+                    img = dots.get(c[level])
+                    if img is None:
+                        img = dots[c[level]] = self.dot_image(c[level], int(round(10 * k)))
+                    tv.tag_configure(tag, image=img, foreground="")
+        except tk.TclError as e:
+            self.log(f"level tags: {type(e).__name__}")
+
+    def dot_image(self, color, d):
+        """دایره‌ی توپر؛ بیرونش شفاف (تا روی ردیف انتخاب‌شده هم درست باشد)."""
+        img = tk.PhotoImage(master=self, width=d, height=d)
+        for y in range(d):
+            for x in range(d):
+                if round_coverage(x, y, d, d, d / 2.0, 0, False) >= 0.5:
+                    img.put(color, to=(x, y))
+        return img
+
+    def dialog_button_gap(self, win):
+        """UI2-4: فاصله‌ی دکمه‌های کنار هم در دیالوگ‌ها یکدست (۴ پیکسلی‌ها -> ۶)."""
+        fix = {"2": "3", "0 4": "0 6", "4 0": "6 0"}
+        stack = [win]
+        while stack:
+            w = stack.pop()
+            try:
+                stack.extend(w.winfo_children())
+                if w.winfo_class() != "TButton" or w.winfo_manager() != "pack":
+                    continue
+                info = w.pack_info()
+                px = info.get("padx", 0)
+                key = " ".join(str(v) for v in px) if isinstance(px, (tuple, list)) else str(px)
+                if str(info.get("side")) in ("left", "right") and key in fix:
+                    w.tk.call("pack", "configure", str(w), "-padx", fix[key])      # مستقیم: آینه‌ی RTL دوباره اعمال نشود
+            except tk.TclError:
+                pass
 
     def theme_tree_tags(self, tree):
         """ردیف idle با سطح تم هماهنگ می‌شود؛ 10.5: رنگ وضعیت (سبز/قرمز/زرد) فقط یک tint ملایم از سطح تم است (در تیره تیره)."""
@@ -214,12 +278,13 @@
             try:
                 label, sub = mb.entrycget(i, "label"), mb.entrycget(i, "menu")
                 menu = self.nametowidget(sub)
-                b = tk.Label(bar, text=label, bd=0, padx=10, pady=4, cursor="arrow")      # باز شدن با tk_popup (Menubutton با منوی فرزندنبوده مشکل داشت)
+                b = tk.Label(bar, text=label, bd=0, padx=12, pady=6, cursor="arrow")      # باز شدن با tk_popup (Menubutton با منوی فرزندنبوده مشکل داشت)
             except (tk.TclError, KeyError):
                 continue
             b.bind("<Button-1>", lambda e, m=menu, w=b: self.menubar_popup(w, m))
             b.bind("<Enter>", lambda e, w=b: self.menubar_hover(w, True))
             b.bind("<Leave>", lambda e, w=b: self.menubar_hover(w, False))
+            b.menu = menu                                           # NW1
             b.pack(side="left")
             self._menubar_btns.append(b)
         nb = getattr(self, "nb", None)
@@ -247,24 +312,50 @@
     def menubar_hover(self, w, on):
         pal = getattr(self, "_pal", None)
         if pal:
-            try:
-                w.configure(background=pal["hover"] if on else pal["surface"])
+            end = pal["hover"] if on else pal["surface"]
+            try:                                                    # UI3-7: محو کوتاه؛ Effects=Off فوری
+                start = str(w.cget("background"))
+                self.fx.run(("mbh", str(w)), 110, lambda t: w.configure(background=mix(start, end, t)))
             except tk.TclError:
                 pass
 
     def menubar_popup(self, w, menu):
-        """منو زیر دکمه‌ی نوار باز می‌شود (tk_popup همان کاری است که منوی راست‌کلیک می‌کند)."""
+        """منو زیر دکمه‌ی نوار باز می‌شود (tk_popup همان کاری است که منوی راست‌کلیک می‌کند).
+        NW1: تا منو باز است، بردن ماوس روی عنوان دیگر همان را باز می‌کند (فقط ویندوز)."""
+        state = {"open": True, "next": None}
+
+        def watch():
+            if not state["open"]:
+                return
+            try:
+                x, y = self.winfo_pointerxy()
+                for b in self._menubar_btns:
+                    bx, by = b.winfo_rootx(), b.winfo_rooty()
+                    if b is not w and bx <= x < bx + b.winfo_width() and by <= y < by + b.winfo_height():
+                        state["next"] = b
+                        ctypes.windll.user32.EndMenu()
+                        return
+                self.after(60, watch)
+            except (tk.TclError, AttributeError, OSError):
+                pass
+
         self.menubar_hover(w, True)
         try:
+            if os.name == "nt":
+                self.after(60, watch)
             menu.tk_popup(w.winfo_rootx(), w.winfo_rooty() + w.winfo_height())
         except tk.TclError:
             pass
         finally:
+            state["open"] = False
             try:
                 menu.grab_release()
             except tk.TclError:
                 pass
             self.menubar_hover(w, False)
+        nxt = state["next"]
+        if nxt is not None and getattr(nxt, "menu", None) is not None:
+            self.after(10, lambda: self.menubar_popup(nxt, nxt.menu))
 
     def dialog_minsize(self, w):
         """10.10: دیالوگ قابل تغییر اندازه نتواند کوچک‌تر از محتوایش شود (بدون بریده‌شدن دکمه/متن)؛ سقف = صفحه منهای یک مارجین.
@@ -377,6 +468,8 @@
         except tk.TclError:
             return
         self.theme_dwm(w)
+        self.button_icons(w)                        # UI3-4
+        self.dialog_button_gap(w)
         self.dialog_fit(w)
         self.dialog_minsize(w)
         if self.settings.get("effects") == "off":

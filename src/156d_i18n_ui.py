@@ -130,6 +130,52 @@ for _k, _v in (
 # Mini: پنجره‌ی «باز شود؟» بعد از تک‌کلیک
 FA_UI.setdefault("Open", "باز کن")
 FA_UI.setdefault("Open \"{0}\"?", "«{0}» باز شود؟")
+# خطاهای کانفیگ وایرگارد
+FA_UI.setdefault("Incomplete WireGuard config (PrivateKey, Address, PublicKey and Endpoint are required)",
+                 "کانفیگ وایرگارد ناقص است (کلید خصوصی، آدرس داخلی، کلید عمومی و نشانی سرور لازم است)")
+FA_UI.setdefault("This is an AmneziaWG config, which is not supported",
+                 "این کانفیگ از نوع آمنزیا است و پشتیبانی نمی‌شود")
+# FA3: متن کامل پنجره‌ی «تغییرات جدید» (متن انگلیسی: CHANGES_TEXT در 330؛ هر تغییر آن این‌جا هم بیاید)
+FA_UI.setdefault("CHANGES_TEXT", """تغییرات جدید
+
+نسخه‌ی 2.2
+• اضافه شد: هسته‌ی دوم در کنار هسته‌ی اصلی، برای پروتکل‌های تازه‌تر؛ برای هر اکانت می‌شود هسته را خودکار یا دستی انتخاب کرد. هسته‌ی اصلی هم به‌روز شد.
+• تست ناموفق دلیلش را نشان می‌دهد؛ اکانت‌ها در منوها بر اساس نتیجه‌ی تست مرتب و بر اساس اشتراک دسته‌بندی شده‌اند.
+• پنجره‌ی افزودن و ویرایش ساده‌تر شد؛ تغییر نام با کلیک روی نام؛ پیمایش در پنجره‌های بلند.
+• نوار کوچک: نمودار سرعت، نشانگر اتصال و دکمه‌ی پروکسی سیستم. خلاصه‌ی مسیرها در زبانه‌ی ترافیک. آیکون‌های تازه.
+• هر قانون مسیریابی می‌تواند روی برنامه‌های تونل‌شده، برنامه‌های انتخابی یا کل سیستم اعمال شود؛ چند قانون آماده هم اضافه شد.
+
+نسخه‌ی 2.1
+• رفع شد: وقتی مرورگر از داخل برنامه باز می‌شد، حساب‌های گوگل خارج‌شده به نظر می‌رسیدند. حالا مرورگرها با دسترسی عادی کاربر باز می‌شوند.
+
+تونل
+• هسته‌ی تونل داخل خود برنامه است (کارت شبکه‌ی مجازی، مسیر جدا برای هر برنامه، قفل اینترنت، بررسی و عیب‌یابی).
+• تونل کل سیستم (مسیر نهایی همان اکانت یا گروه انتخابی) و پروکسی سیستم.
+• گروه خودکار با جایگزینی هنگام خرابی، سنجش دوره‌ای تأخیر اکانت‌های فعال و هشدار حجم اشتراک.
+• زبانه‌ی نقشه با نشانگر جای شما، ستون موقعیت، ترافیک هر برنامه و محدودیت‌ها.
+• گزینه‌ی استفاده از پروکسی برای هر برنامه (در ویرایش): برنامه علاوه بر قانون تونل، یک پروکسی محلی روی درگاه مخصوص خودش می‌گیرد که به اکانت خودش وصل است.
+
+برنامه‌ها و نوار کوچک
+• نوار کوچک در چهار لبه (جای خالی نوار را به هر لبه یا نمایشگر بکشید تا همان‌جا بچسبد؛ رزرو جا، روی پنجره‌ها یا پنهان خودکار): یک کلیک انتخاب و جزئیات، دو کلیک اجرا، لغزنده‌ی کول‌داون روی کاشی‌ها و زبانه‌های برنامه‌ها، تونل، ترافیک و هوش مصنوعی.
+• میان‌برهای ویژه (پروفایل مرورگر)، مرتب‌سازی و چیدمان، برچسب‌ها، ویرایش گروهی و برگرداندن تغییر.
+
+هوش مصنوعی و ابزارها
+• پنجره‌ی شناور هوش مصنوعی با امکان کم و زیاد کردن متن انتخاب‌شده، تاریخچه، پر کردن فرم و جمله‌های ذخیره‌شده.
+• کلیدهای میان‌بر (سراسری و برای هر برنامه)، اجرا از خط فرمان، قفل اختیاری برنامه، پشتیبان‌گیری و بازیابی (با امکان رمزگذاری).
+
+ظاهر
+• پوسته‌ی تیره به‌طور پیش‌فرض، رنگ اصلی دلخواه، افکت‌ها (روشن، کم، خاموش)، رابط فارسی و راهنمای راه‌اندازی.
+• یک پنجره‌ی تنظیمات زبانه‌دار (منوی گزینه‌ها): عمومی، تونل و شبکه، هوش مصنوعی و کلیدهای میان‌بر، پشتیبان و به‌روزرسانی.
+• پنجره‌ی اصلی ساده‌تر: دکمه‌های روزمره در نوار ماند و بقیه به منوها و راست‌کلیک رفت.
+
+ساده‌تر برای کاربران تازه
+• دکمه‌ی اتصال و قطع (زبانه‌ی برنامه‌ها و نوار کوچک): لینک را از حافظه‌ی موقت اضافه می‌کند، سریع‌ترین اکانت سالم را برمی‌دارد و هسته را روشن می‌کند.
+• حالت ساده و پیشرفته (تنظیمات، عمومی): حالت ساده فقط برنامه‌ها، دکمه‌ی اتصال و چراغ وضعیت را نشان می‌دهد. تعویض حالت هیچ قفل، محافظت یا تنظیم ذخیره‌شده‌ای را خاموش نمی‌کند.
+• سه مسیر روشن برای هر برنامه: تونل (یک اکانت)، مستقیم، بهترین خودکار. «اکانت پیش‌فرض» همان اکانت ستاره‌دار است. آزاد، محافظت‌شده و رها کردن در حالت پیشرفته مانده‌اند.
+• چک اولیه (در یک پنجره) و دکمه‌های «رفعش کن» با جمله‌های ساده؛ عیب‌یابی و بررسی با یک خلاصه‌ی کوتاه شروع می‌شوند.
+• مسیرهای آماده (زبانه‌ی برنامه‌ها، نوار کوچک و سینی): با یک کلیک مسیر همه‌ی برنامه‌ها تنظیم می‌شود؛ می‌توانید مسیر خودتان را ذخیره کنید.
+• ستون سلامت برای اکانت‌ها، نشانی اینترنتی هر برنامه در راست‌کلیک، اعلان‌های ادغام‌شده، راهنمای کنار گزینه‌ها و سرستون‌ها، جست‌وجو در تنظیمات و بازنشانی هر زبانه.
+""")
 # پرسش‌های افزودن برنامه و بستن ناکامل
 FA_UI.setdefault("When adding a program", "هنگام افزودن برنامه")
 FA_UI.setdefault("Cooldown", "کول‌داون")
@@ -142,3 +188,54 @@ FA_UI.setdefault("Should {0} have a cooldown after closing?\n\nYes = {1} hours (
 FA_UI.setdefault("\"{0}\" was not fully closed. Still running: {1}", "«{0}» کامل بسته نشد. هنوز اجرا می‌شود: {1}")
 FA_UI.setdefault("\"{0}\" was not fully closed. Still running: {1}\n\nCount it as closed anyway and start its cooldown (if it has one)?",
                  "«{0}» کامل بسته نشد. هنوز اجرا می‌شود: {1}\n\nبا این حال بسته‌شده حساب شود و کول‌داون آن (اگر دارد) شروع شود؟")
+# RL: قانون‌های مسیریابی با محدوده‌ی اعمال
+FA_UI.setdefault('Apply to', 'اعمال روی')
+FA_UI.setdefault('Tunneled programs', 'برنامه‌های تونل‌شده')
+FA_UI.setdefault('Selected programs', 'برنامه‌های انتخابی')
+FA_UI.setdefault('Whole system', 'کل سیستم')
+FA_UI.setdefault('No program (rule is off)', 'بدون برنامه (قانون خاموش است)')
+FA_UI.setdefault('Select at least one program.', 'دست‌کم یک برنامه انتخاب کنید.')
+FA_UI.setdefault('These items share the same exe, so the rule also affects them: {0}\nContinue?',
+                 'این موارد فایل اجرایی مشترک دارند، پس قانون روی آن‌ها هم اثر می‌گذارد: {0}\nادامه می‌دهید؟')
+FA_UI.setdefault('Invalid rule scope: {0}', 'محدوده‌ی قانون نامعتبر است: {0}')
+FA_UI.setdefault('A proxy rule has no usable account; the traffic it matches is blocked',
+                 'یک قانون تونل اکانت قابل‌استفاده‌ای ندارد؛ ترافیک مربوط به آن بسته می‌شود')
+FA_UI.setdefault('Ready rules', 'قانون‌های آماده')
+FA_UI.setdefault('Block Windows Update', 'بستن به‌روزرسانی ویندوز')
+FA_UI.setdefault('Instagram without photos/videos', 'اینستاگرام بدون عکس و ویدیو')
+FA_UI.setdefault('.ir sites direct', 'سایت‌های ایرانی مستقیم')
+FA_UI.setdefault('Also stops Store and Edge downloads', 'دانلودهای فروشگاه و مرورگر ویندوز را هم می‌بندد')
+FA_UI.setdefault('Unverified; also blocks Facebook photos', 'تأییدنشده؛ عکس‌های فیسبوک را هم می‌بندد')
+FA_UI.setdefault('Iranian sites', 'سایت‌های ایرانی')
+FA_UI.setdefault('Block ads and trackers', 'بستن تبلیغ‌ها و ردیاب‌ها')
+FA_UI.setdefault('Common ad domains only', 'فقط دامنه‌های پرکاربرد تبلیغ')
+FA_UI.setdefault('Block Windows telemetry', 'بستن ارسال داده‌های ویندوز')
+FA_UI.setdefault('Diagnostic data and error reports', 'داده‌های عیب‌یابی و گزارش خطا')
+FA_UI.setdefault('YouTube through tunnel', 'یوتیوب از تونل')
+FA_UI.setdefault('Video sites', 'سایت‌های ویدیو')
+FA_UI.setdefault('Social networks through tunnel', 'شبکه‌های اجتماعی از تونل')
+FA_UI.setdefault('Social sites', 'سایت‌های اجتماعی')
+FA_UI.setdefault('Telegram app through tunnel', 'برنامه‌ی تلگرام از تونل')
+FA_UI.setdefault('Official Telegram addresses', 'آدرس‌های رسمی تلگرام')
+FA_UI.setdefault('AI services through tunnel', 'سرویس‌های هوش مصنوعی از تونل')
+FA_UI.setdefault('AI sites', 'سایت‌های هوش مصنوعی')
+FA_UI.setdefault('Steam downloads direct', 'دانلودهای استیم مستقیم')
+FA_UI.setdefault('Saves tunnel traffic', 'مصرف حجم تونل را کم می‌کند')
+FA_UI.setdefault('Rules apply in order (top = higher priority). "Apply to" picks which traffic a rule matches. proxy = through the program\'s account (other traffic: the System tunnel or default account), direct = direct, block = cut. Double-click = edit.',
+                 'قانون‌ها به ترتیب اعمال می‌شوند (بالاتر = اولویت بیشتر). «اعمال روی» مشخص می‌کند قانون روی کدام ترافیک اثر دارد. تونل = از اکانت همان برنامه (ترافیک دیگر: اکانت تونل کل سیستم یا اکانت پیش‌فرض)، مستقیم = بدون تونل، بستن = قطع. دابل‌کلیک = ویرایش.')
+FA_UI.setdefault('Without the core the internet is cut', 'بدون هسته اینترنت قطع می‌شود')
+FA_UI.setdefault('System tunnel', 'تونل کل سیستم')
+FA_UI.setdefault('Turns the core on again', 'هسته را دوباره روشن می‌کند')
+FA_UI.setdefault('System proxy', 'پروکسی سیستم')
+FA_UI.setdefault('Restricted to the tunnel', 'محدود به تونل')
+FA_UI.setdefault('Internet blocked', 'اینترنت مسدود است')
+FA_UI.setdefault('Own proxy port: close and reopen it after stopping', 'پورت اختصاصی دارد: بعد از توقف ببند و دوباره باز کن')
+FA_UI.setdefault('Running, "tunnel only" lock', 'در حال اجرا، قفل «فقط تونل»')
+FA_UI.setdefault('Running on the tunnel', 'در حال اجرا روی تونل')
+FA_UI.setdefault('Stop the connection', 'توقف اتصال')
+FA_UI.setdefault('These keep the connection on:', 'این‌ها اتصال را روشن نگه داشته‌اند:')
+FA_UI.setdefault('Program', 'برنامه')
+FA_UI.setdefault('Reason', 'علت')
+FA_UI.setdefault('If you stop anyway, these restrictions are removed and the programs connect directly with your real IP.', 'اگر همین حالا متوقف کنی، این محدودیت‌ها برداشته می‌شوند و برنامه‌ها مستقیم و با IP واقعی تو وصل می‌شوند.')
+FA_UI.setdefault('Free them and stop', 'آزاد کن و متوقف کن')
+FA_UI.setdefault('Cancel', 'لغو')

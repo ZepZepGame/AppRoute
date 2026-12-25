@@ -276,6 +276,10 @@ foreach($p in $env:SM_LNKS.Split('|')){
 
     def add_paths(self, paths):
         paths = [p for p in paths if os.path.isfile(p)]
+        confs = [p for p in paths if wireguard_conf_file(p)]     # کانفیگ وایرگارد = اکانت تونل، نه برنامه
+        for p in confs:
+            self.acc_imported(lambda p=p: self.tunnel_import_file(p))
+        paths = [p for p in paths if p not in confs]
         if not paths:
             return
         lnks = [p for p in paths if p.lower().endswith(".lnk")]
@@ -719,6 +723,7 @@ foreach($p in $env:SM_LNKS.Split('|')){
         "• Failed tests show the reason; accounts in menus are ordered by test result and grouped by subscription.\n"
         "• Simpler Add / Edit window, rename by clicking the name, scrolling in tall dialogs.\n"
         "• Mini bar: speed graph, connection indicator, system proxy button. Route summary in the Traffic tab. New icons.\n"
+        "• Routing rules can apply to tunneled programs, selected programs or the whole system, with ready rules.\n"
         "\n"
         "Version 2.1\n"
         "• Fixed: Google / Gmail accounts looked signed out when Chrome (or another Chromium browser) was started from the app. Browsers now start with normal user rights.\n"
@@ -767,7 +772,12 @@ foreach($p in $env:SM_LNKS.Split('|')){
         txt.configure(yscrollcommand=sb.set)
         sb.pack(side="right", fill="y")
         txt.pack(side="left", fill="both", expand=True)
-        txt.insert("1.0", self.CHANGES_TEXT)
+        if get_lang() == "fa":                      # FA3: متن فارسی در 156d
+            txt.insert("1.0", fa_text("CHANGES_TEXT"))
+            txt.tag_configure("rtl", justify="right")
+            txt.tag_add("rtl", "1.0", "end")
+        else:
+            txt.insert("1.0", self.CHANGES_TEXT)
         txt.bind("<Key>", lambda e: None if (e.state & 4) else "break")      # فقط Ctrl+C/A مجاز
         ttk.Button(dlg, text="Close", command=dlg.destroy).pack(pady=(0, 8))
         dlg.bind("<Escape>", lambda e: dlg.destroy())

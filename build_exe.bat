@@ -27,11 +27,16 @@ if not exist "xray.zip" if exist "%XDL%" copy /y "%XDL%" "xray.zip" >nul
 if not exist "xray.zip" echo NOTE: xray.zip not found. The exe will NOT contain the Xray core. Download it once inside the app, then run this again.
 
 rem 2) tools: PyInstaller + optional cryptography (encrypted backups)
-%PY% -m pip install --upgrade pyinstaller cryptography
+%PY% -m pip install --upgrade pyinstaller cryptography pyyaml
 if errorlevel 1 (
     echo ERROR: pip install failed. Check your internet / mirror, then run again.
     goto fail
 )
+rem optional QR code support; the app works without it
+%PY% -m pip install --upgrade zxing-cpp segno
+if errorlevel 1 echo NOTE: zxing-cpp / segno not installed. The exe will NOT have QR code support.
+%PY% -m pip install --upgrade pypdf
+if errorlevel 1 echo NOTE: pypdf not installed. The exe will NOT read PDF attachments.
 
 rem 3) build
 %PY% -m PyInstaller --noconfirm --clean shortcut_manager.spec

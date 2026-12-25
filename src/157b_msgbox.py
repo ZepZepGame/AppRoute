@@ -116,6 +116,23 @@ def msgbox_dialog(root, kind, title, message, parent=None, default=None, icon=No
     return result[0]
 
 
+def msgbox_close_menus(root):
+    """منوی راست‌کلیکِ باز، ماوس را نگه می‌دارد و پیام قابل کلیک نمی‌ماند؛ پیش از پیام بسته می‌شود."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.user32.EndMenu()
+        except (AttributeError, OSError):
+            pass
+    try:
+        held = root.grab_current()
+        if isinstance(held, tk.Menu):
+            held.unpost()
+            held.grab_release()
+    except (tk.TclError, KeyError):
+        pass
+
+
 def msgbox_install():
     if getattr(messagebox, "_sm_dark", False):
         return
@@ -124,7 +141,10 @@ def msgbox_install():
         def make(kind, orig):
             def show(title=None, message=None, **options):
                 root = getattr(tk, "_default_root", None)
-                if MSG_PAL[0] is not None and root is not None and threading.current_thread() is threading.main_thread():
+                main = root is not None and threading.current_thread() is threading.main_thread()
+                if main:
+                    msgbox_close_menus(root)
+                if MSG_PAL[0] is not None and main:
                     try:
                         return msgbox_dialog(root, kind, title, message, options.get("parent"),
                                              options.get("default"), options.get("icon"))

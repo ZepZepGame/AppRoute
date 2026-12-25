@@ -1,0 +1,5 @@
+cryptography
+pyyaml
+zxing-cpp
+segno
+pypdf

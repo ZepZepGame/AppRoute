@@ -263,6 +263,8 @@
         """دکمه‌های Start/Stop/Restart؛ کار کند توی thread. برنامه‌های تونل‌شده‌ی در حال اجرا محافظت می‌شن (D9)."""
         if self._core_busy:
             return
+        if what == "Stop" and not confirmed:          # همان مسیر Disconnect: فهرست مانع‌ها + توقف اجباری
+            return self.connect_stop()
         if what != "Start" and self.tunnel_live:
             if not confirmed and not messagebox.askyesno("Tunnel", fa_text('Tunneled programs are running. Continue?'), parent=self):
                 return
@@ -299,6 +301,8 @@
                 self.killswitch_release()
         self.run_bg(fn, done)
 
+    _sig_next = 0.0
+
     def tunnel_ui_tick(self):
         """هر ثانیه، فقط وقتی تب Tunnel بازه.
         W4: وقتی آن تب باز نیست ولی Mini فعاله، فقط داده‌ی سرعت (tdash_feed) برای سرعت‌سنج ثابت Mini تازه نگه داشته می‌شود؛
@@ -310,14 +314,19 @@
             on_tab = self.current_tab() == "tunnel"
             if on_tab:
                 run = self.core.running()
-                self.core_lbl.config(text=fa_text('Core: {0}  v{1}').format('Running' if run else 'Stopped', self.core.version() or fa_text('— (not installed)')))
+                self.core_lbl.config(text=self.core_short_text(run))
+                self.sys_rules_sync()
                 for k, b in self.core_btns.items():
                     b.state(["disabled"] if self._core_busy or run == (k == "Start") else ["!disabled"])
-                sig = self.acc_sig()
-                if sig != self._acc_sig:
-                    self._acc_sig = sig
-                    self.acc_refresh()
-                self.subs_refresh()
+                if time.monotonic() >= self._sig_next:           # با هزاران اکانت این بررسی گران است: فاصله متناسب با هزینه
+                    t0 = time.monotonic()
+                    sig = self.acc_sig()
+                    if sig != self._acc_sig:
+                        self._acc_sig = sig
+                        self.acc_refresh()
+                    self.subs_refresh()
+                    now = time.monotonic()
+                    self._sig_next = now + min(15.0, 20 * (now - t0))
                 if not run:
                     self.speed_lbl.config(text="")
                     self.tdash_feed(None, None)                                  # 10.7: نمودار/گیج پاک شود
@@ -351,8 +360,9 @@
     def build_ai_tab(self, parent):                              # 8.5
         self.ai_path = os.path.join(SM_DIR, "ai.json")
         self.ai = ai_normalize(atomic_read_json(self.ai_path, None))
-        box = ttk.Frame(parent, padding=12)
-        box.pack(fill="both", expand=True)
+        parent.configure(style="Page.TFrame")                  # UI2-4
+        box = ttk.Frame(parent, style="Panel.TFrame", padding=12)
+        box.pack(fill="both", expand=True, padx=8, pady=8)
         box.columnconfigure(0, weight=1)
         # U9: فرم پروفایل/کلید/مدل، Excluded/Questions/Profile و جملات ذخیره‌شده رفتند به Settings > AI & Hotkeys (359)
         self.ai_vars = {k: tk.StringVar() for k in ("pick", "name", "kind", "base_url", "key", "model", "via")}
@@ -383,6 +393,7 @@
         self.ai_target = None
         self.after(800, self.ai_hooks_apply)
         self.ai_load_form()
+        self.ai_chat_build(box)
         self.snip_build()                                       # 9P/P1
 
     def ai_via_choices(self):
@@ -674,10 +685,10 @@
         if question and not note:
             self.ai_panel.ask_question(question)
 
-    def ai_send(self, messages, on_delta, done, cancel):
+    def ai_send(self, messages, on_delta, done, cancel, profile=None):
         """درخواست پنل با پروفایل فعال؛ استریم و نتیجه از صف به thread اصلی می‌رن."""
         pid = getattr(self.ai_panel, "profile_id", None)
-        p = dict(next((x for x in self.ai["profiles"] if x["id"] == pid), None) or self.ai_current())
+        p = dict(profile or next((x for x in self.ai["profiles"] if x["id"] == pid), None) or self.ai_current())
         key = ai_key_of(p)
         tunneled = p["via"] != "direct" and not ai_is_local(ai_base_url(p))
 
@@ -764,14 +775,17 @@
         grp = getattr(self, "sel_actions_grp", None)
         if grp is None:
             return
-        bar, want = grp.master, bool(self.tree.selection())
+        bar, want = self.bar, bool(self.tree.selection())  # FIX: grp.master همیشه خود WrapBar نبود
         if (grp in bar._hidden) == want:                  # فقط وقتی وضعیت عوض شده
             bar.set_group_visible(grp, want)
 
     def build_programs_tab(self, parent):
         self.status_line_build(parent)                        # N14 (373): وضعیت ساده بالای صفحه
-        bar = WrapBar(parent)
-        bar.pack(fill="x", padx=8, pady=8)
+        parent.configure(style="Page.TFrame")                  # UI2-2: بخش‌های جدا (157a)
+        head = ttk.Frame(parent, style="Panel.TFrame", padding=6)
+        head.pack(fill="x", padx=8, pady=8)
+        bar = WrapBar(head)
+        bar.pack(fill="x")
         self.bar = bar
         grp = [None]
 

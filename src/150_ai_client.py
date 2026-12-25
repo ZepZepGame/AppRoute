@@ -190,11 +190,14 @@ def ai_build_request(profile, key, messages, stream=True):
     def content(m):
         if not m.get("image"):
             return m["text"]
-        head, _, data = m["image"].partition(",")
-        img = ({"type": "image", "source": {"type": "base64", "media_type": head[5:].split(";")[0] or "image/jpeg",
-                                             "data": data}} if anthropic else
-               {"type": "image_url", "image_url": {"url": m["image"]}})
-        return [{"type": "text", "text": m["text"]}, img]
+        parts = [{"type": "text", "text": m["text"]}]
+        urls = m["image"] if isinstance(m["image"], (list, tuple)) else [m["image"]]      # NA3: چند تصویر
+        for url_data in urls:
+            head, _, data = url_data.partition(",")
+            parts.append({"type": "image", "source": {"type": "base64", "media_type": head[5:].split(";")[0] or "image/jpeg",
+                                                       "data": data}} if anthropic else
+                         {"type": "image_url", "image_url": {"url": url_data}})
+        return parts
     body = {"messages": [{"role": m["role"], "content": content(m)} for m in messages]}
     if stream:
         body["stream"] = True

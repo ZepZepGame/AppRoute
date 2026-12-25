@@ -65,6 +65,31 @@ def en_text(text):
     return t
 
 
+# ---------- UI3-9: مقدارهای ثابت کومبوباکس (All، Off، ...)؛ نمایش ترجمه‌شده، مقایسه با انگلیسی ----------
+_UI_WORDS = {}                 # متن نمایشی -> انگلیسی اصل
+for _k, _v in (("All", "همه"), ("Health: all", "سلامت: همه"), ("Off", "خاموش"), ("System proxy", "پروکسی سیستم"),
+               ("PAC", "پروکسی خودکار"), ("Active now", "فعال در این لحظه"), ("Guarded", "محافظت‌شده"),
+               ("Free", "آزاد"), ("Blocked", "مسدود")):
+    FA_UI.setdefault(_k, _v)
+
+
+# مقدارهای ذخیره‌شده‌ی کومبوها (حروف کوچک)؛ متن فارسی‌شان باید یکتا بماند تا ui_canon قاطی نکند
+_UI_COMBO_FA = {"all": "همه‌ی سطح‌ها", "info": "اطلاعات و بالاتر", "warn": "هشدار و بالاتر", "error": "فقط خطاها",
+                "auto": "خودکار (سریع‌ترین)", "failover": "جایگزینی هنگام قطعی",
+                "replace": "جایگزین کردن فهرست", "merge": "ادغام با فهرست قبلی",
+                "direct": "مستقیم، بدون پروکسی", "default account": "از اکانت پیش‌فرض"}
+
+
+def ui_word(english):
+    shown = (_UI_COMBO_FA.get(english) or fa_text(english)) if get_lang() == "fa" else english
+    _UI_WORDS[shown] = english
+    return shown
+
+
+def ui_canon(shown):
+    return _UI_WORDS.get(shown, shown)
+
+
 def i18n_bind_var(var):
     """متغیر متصل به برچسب/دکمه: از این به بعد set() آن از fa_msg می‌گذرد و مقدار انگلیسی اصل نگه داشته می‌شود."""
     if getattr(var, "_sm_msg", False):

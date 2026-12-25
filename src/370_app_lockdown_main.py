@@ -380,6 +380,7 @@
         except Exception:
             pass
         self.hk_shutdown()
+        self.yt_stop()                           # 375: Xray جدای «یوتیوب بدون اکانت»
         self.killswitch_release()
         try:
             self.sysproxy_cleanup()              # V10: پروکسی سیستمی که خود برنامه ست کرده پاک شود (نه فقط atexit)

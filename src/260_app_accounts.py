@@ -4,6 +4,7 @@
                 ("Delete", self.acc_delete),
                 ("Move up", lambda: self.acc_move(-1)), ("Move down", lambda: self.acc_move(1)),
                 ("Copy share link", self.acc_copy),
+                ("Show QR code...", self.qr_show),
                 ("Full test", lambda: self.acc_full_test("selected")),
                 ("Full test (all)", lambda: self.acc_full_test("all")),
                 ("Set location...", self.acc_set_location),
@@ -71,9 +72,10 @@
         self._modal(dlg)
         return "break"
 
-    def build_acc_toolbar(self, page, before):
-        tools = WrapBar(page)
-        tools.pack(fill="x", pady=(4, 0), before=before)
+    def build_acc_toolbar(self, page):
+        tools = self._acc_tools = WrapBar(page)
+        tools.fill_gaps = True
+        tools.pack(fill="x", pady=4)
 
         def drop(title, items):
             mb = ttk.Menubutton(tools.add_group(), text=title)
@@ -82,9 +84,16 @@
                 m.add_command(label=label, command=cmd)
             mb["menu"] = m
             mb.pack(side="left")
-        drop("Add", (("Manual...", self.acc_add_manual), ("Paste text...", self.acc_paste_dialog), ("From clipboard", self.acc_paste),
-                     ("From file...", self.acc_from_file), ("v2rayN file (guiNDB.db / guiNConfig.json)...", self.acc_from_v2rayn),
-                     ("Subscription...", self.acc_add_sub)))
+            return m
+        add = drop("Add", (("Manual...", self.acc_add_manual), ("Paste text...", self.acc_paste_dialog), ("From clipboard", self.acc_paste),
+                           ("From file...", self.acc_from_file), ("v2rayN file (guiNDB.db / guiNConfig.json)...", self.acc_from_v2rayn),
+                           ("Subscription...", self.acc_add_sub),
+                           ("QR code from image file...", self.qr_from_file),
+                           ("QR code from clipboard image", self.qr_from_clipboard),
+                           ("QR code from screen", self.qr_from_screen)))
+        add.add_separator()
+        add.add_command(label="Auto groups...", command=self.acc_groups)
+        self.failover_menu_build(add)                                               # 9C.7
         mba = ttk.Menubutton(tools.add_group(), text="Actions")                  # U12: ۱۱ دکمه‌ی نوار + Export شدند یک منو (همان موارد راست‌کلیک هم هست)
         ma = tk.Menu(mba, tearoff=0)
         for label, cmd in self.acc_commands():
@@ -97,8 +106,6 @@
         ma.add_cascade(label="Export", menu=mex)
         mba["menu"] = ma
         mba.pack(side="left")
-        drop("Select", [(t, lambda k=k: self.acc_select(k))
-                        for t, k in (("All", "all"), ("Invert", "invert"), ("None", "none"))])
         mb = ttk.Menubutton(tools.add_group(), text="Test")                     # 7.5
         tm = tk.Menu(mb, tearoff=0)
         for title, kind in (("TCP ping", "tcp"), ("Real delay", "real")):
@@ -128,21 +135,119 @@
         tm.add_command(label="Test settings...", command=self.acc_test_settings)
         mb["menu"] = tm
         mb.pack(side="left")
-        ttk.Button(tools.add_group(), text="Auto groups...", command=self.acc_groups).pack(side="left")
-        self.failover_menu_build(tools.add_group())                                 # 9C.7
-        g = tools.add_group()
-        self.test_bar = ttk.Progressbar(g, length=110, mode="determinate")
+        self.acc_search_build(tools.add_group())
+        # نوارهای پیشرفت ردیف جدای خودشان را دارند و فقط حین تست دیده می‌شوند؛ دکمه‌های بالا هیچ‌وقت جابه‌جا نمی‌شوند
+        prog = self._acc_prog = ttk.Frame(page)
+        g = self._acc_prog_one = ttk.Frame(prog)                                 # تست تکی
+        g2 = self._acc_prog_full = ttk.Frame(prog)                               # V5: Full test (Stop + progress + step label)
+        self.test_bar = ttk.Progressbar(g, length=160, mode="determinate")
         self.test_bar.pack(side="left", padx=(0, 4))
         self.test_cancel_btn = ttk.Button(g, text="Cancel", command=self.acc_test_cancel, state="disabled")
         self.test_cancel_btn.pack(side="left")
-        g2 = tools.add_group()                                                   # V5: Full test (Stop + progress + step label)
         self.ft_btn = ttk.Button(g2, text="Stop full test", command=self.acc_full_stop, state="disabled")
         self.ft_btn.pack(side="left")
-        self.ft_bar = ttk.Progressbar(g2, length=110, mode="determinate", maximum=1000)
+        self.ft_bar = ttk.Progressbar(g2, length=160, mode="determinate", maximum=1000)
         self.ft_bar.pack(side="left", padx=4)
-        self.ft_lbl = ttk.Label(g2, text="", width=48)
-        self.ft_lbl.pack(side="left")
+        self.ft_lbl = ttk.Label(g2, text="")
+        self.ft_lbl.pack(side="left", fill="x", expand=True)
         self._ft = None
+
+    def acc_progress_sync(self):
+        """ردیف پیشرفت: حین Full test فقط نوار کلی، حین تست تکی فقط نوار همان تست، وگرنه هیچ."""
+        full = bool(getattr(self, "_ft", None))
+        if not (full or self._test_busy):
+            self._acc_prog.pack_forget()
+            return
+        show, hide = ((self._acc_prog_full, self._acc_prog_one) if full
+                      else (self._acc_prog_one, self._acc_prog_full))
+        hide.pack_forget()
+        show.pack(fill="x")
+        self._acc_prog.pack(fill="x", pady=(0, 4), after=self._acc_tools)
+
+    # ---------- ماوس: کشیدن از ردیف انتخاب‌نشده = انتخاب بازه؛ کشیدن ردیف انتخاب‌شده = جابه‌جایی ----------
+    _acc_drag = None
+
+    def acc_drag_press(self, e):
+        tv = self.acc_tree
+        self._acc_drag = None
+        if e.state & 0x0005 or tv.identify_region(e.x, e.y) in ("heading", "separator"):     # Shift/Ctrl = رفتار عادی
+            return None
+        row, sel = tv.identify_row(e.y), tv.selection()
+        self._acc_drag = {"row": row, "y": e.y, "moved": False, "mode": "move" if row and row in sel else "select"}
+        tv.focus_set()
+        if self._acc_drag["mode"] == "select":
+            self.drag_sel.press(e)          # DS: کادر خط‌چین از همین‌جا
+        if not row:
+            tv.selection_set([])
+            return "break"
+        tv.focus(row)
+        if row not in sel:
+            tv.selection_set(row)
+        return "break"                      # انتخاب چندتایی با شروع درگ از بین نرود
+
+    def acc_drag_motion(self, e):
+        d, tv = self._acc_drag, self.acc_tree
+        if not d:
+            return None
+        if d["mode"] == "select":
+            res = self.drag_sel.motion(e)
+            d["moved"] = d["moved"] or res == "break"
+            return res
+        if not d["moved"] and abs(e.y - d["y"]) < 5:
+            return None
+        d["moved"] = True
+        if e.y < 25:
+            tv.yview_scroll(-1, "units")
+        elif e.y > tv.winfo_height() - 10:
+            tv.yview_scroll(1, "units")
+        row = tv.identify_row(e.y)
+        tv.configure(cursor="sb_v_double_arrow")
+        if row:
+            tv.focus(row)
+        return "break"
+
+    def acc_drag_release(self, e):
+        d, tv = self._acc_drag, self.acc_tree
+        self._acc_drag = None
+        if not d:
+            return None
+        self.drag_sel.stop()
+        tv.configure(cursor="")
+        if not d["moved"]:
+            if d["row"] and tv.exists(d["row"]):
+                tv.selection_set(d["row"])       # کلیک ساده = فقط همان ردیف
+            return None
+        if d["mode"] == "move":
+            self.acc_drag_drop(tv.identify_row(e.y))
+        return "break"
+
+    @staticmethod
+    def acc_reorder(view, selected, target):
+        """ترتیب تازه‌ی ردیف‌های دیده‌شده؛ None = بدون تغییر."""
+        moved = [i for i in view if i in set(selected)]
+        if not moved or target not in view or target in moved:
+            return None
+        down = view.index(target) > view.index(moved[0])
+        rest = [i for i in view if i not in set(moved)]
+        k = rest.index(target) + (1 if down else 0)
+        return rest[:k] + moved + rest[k:]
+
+    def acc_drag_drop(self, target):
+        tv = self.acc_tree
+        view = list(tv.get_children())
+        new = self.acc_reorder(view, tv.selection(), target)
+        if new is None:
+            return
+        with self.tstore.lock:          # ردیف‌های فیلترشده سر جای خودشان می‌مانند
+            lst = self.tstore.accounts
+            shown = set(view)
+            slots = [n for n, a in enumerate(lst) if a["id"] in shown]
+            by_id = {a["id"]: a for a in lst}
+            for n, aid in zip(slots, new):
+                lst[n] = by_id[aid]
+        self.settings["acc_sort"] = ["", False]       # جابه‌جایی دستی = ترتیب دستی
+        self.save_soon()
+        self.acc_done("Moved")
 
     def acc_context(self, e):
         tv = self.acc_tree
@@ -173,9 +278,13 @@
             ap.add_separator()
             ap.add_command(label="Manage...", command=self.acc_programs)
             m.add_cascade(label=f"Attached programs ({len(att)})", menu=ap)
+        if sel:                                                                    # RA1
+            m.add_cascade(label="Rules", menu=self.account_rules_menu(m, [a["id"] for a in sel]))
         m.add_cascade(label="Single tests", menu=single)
         m.add_separator()
         for label, cmd in (("Paste from clipboard", self.acc_paste), ("Select all", lambda: self.acc_select("all")),
+                           ("Invert selection", lambda: self.acc_select("invert")),
+                           ("Clear selection", lambda: self.acc_select("none")),
                            ("Export selected to file...", lambda: self.acc_export(False, "file"))):
             m.add_command(label=label, command=cmd)
         m.tk_popup(e.x_root, e.y_root)
@@ -333,12 +442,21 @@
             return themes["light" if pref["light"] else "dark"]
         bar = ttk.Frame(win)                 # win = صفحه‌ی تب Map در Tunnel (قبلا پنجره‌ی جدا)
         bar.pack(fill="x")
-        show = ttk.Combobox(bar, values=("All", "Healthy", "Selected"), state="readonly", width=10)
+        show = ttk.Combobox(bar, values=("All", "Selected"), state="readonly", width=10)
         show.set("All")
         show.pack(side="left", padx=4, pady=3)
         v_light, v_pulse = tk.BooleanVar(value=pref["light"]), tk.BooleanVar(value=pref["pulse"])
         ttk.Checkbutton(bar, text="Light", variable=v_light, command=lambda: set_pref()).pack(side="left", padx=2)
         ttk.Checkbutton(bar, text="Pulse", variable=v_pulse, command=lambda: set_pref()).pack(side="left", padx=2)
+        v_dest = self._map_dest_var = tk.BooleanVar(value=bool(self.settings.get("map_dest_geo")))
+
+        def set_dest():
+            if v_dest.get() and not self.settings.get("map_dest_geo"):
+                if not messagebox.askyesno("Map", fa_text('To show the destination country flag on direct lines, the IP addresses your direct connections go to are sent to {0}. Nothing is saved to disk.\n\nContinue?').format(GEO_HOST), icon="warning", parent=self):
+                    v_dest.set(False)
+            self.settings["map_dest_geo"] = v_dest.get()
+            self.save_soon()
+        ttk.Checkbutton(bar, text="Destination flags", variable=v_dest, command=set_dest).pack(side="left", padx=2)
         ttk.Button(bar, text="Reset view", command=lambda: reset()).pack(side="left", padx=4)
         me_note = ttk.Label(bar, foreground="#b0502a")
         me_note.pack(side="left", padx=4)
@@ -358,11 +476,12 @@
             groups.clear()
             lost.clear()
             for a in accts:
+                if (a.get("delay_ms") or 0) <= 0:          # فقط اکانت‌های دارای پینگ/دیلی (مرده و تست‌نشده نمایش داده نمی‌شوند)
+                    continue
                 g = account_geo(a)
                 if not g:
                     lost.append(a["id"])
-                elif (show.get() == "All" or (show.get() == "Healthy" and (a.get("delay_ms") or 0) > 0)
-                      or (show.get() == "Selected" and a["id"] in sel)):
+                elif show.get() == "All" or a["id"] in sel:
                     groups.setdefault(g["cc"], (g["lat"], g["lon"], []))[2].append(a)
             title_lbl.config(text=f"unlocated: {len(lost)}" + ("" if land else "  -  world.json not found"))
             detect.config(text=f"Detect unlocated ({len(lost)})")
@@ -374,7 +493,7 @@
             self.acc_detect_location()
         detect = ttk.Button(bar, command=detect_lost)
         detect.pack(side="left", padx=4)
-        ttk.Label(bar, text=fa_text('Green <500ms | Yellow <1500 | Red: slow/error | Gray: not tested | White ring: active | Blue: selected')).pack(side="right", padx=6)
+        ttk.Label(bar, text=fa_text('Green <500ms | Yellow <1500 | Red: slow | Bigger flag: better ping | White ring: active | Blue: selected')).pack(side="right", padx=6)
         cv = tk.Canvas(win, bg=th()["bg"], highlightthickness=0)
         cv.pack(fill="both", expand=True)
         try:
@@ -386,28 +505,43 @@
         view = {"z": min(12.0, max(1.0, mv[0])), "x": mv[1], "y": mv[2], "drag": None}      # زوم/جابه‌جایی نشست قبل
 
         def xy(lon, lat):
-            k = min(cv.winfo_width() / 360, cv.winfo_height() / 180) * view["z"]
-            return (cv.winfo_width() / 2 + lon * k + view["x"], cv.winfo_height() / 2 - lat * k + view["y"])
+            k, span = scale(), scale() * 360        # نقشه از چپ و راست تکرار می‌شود: نزدیک‌ترین نسخه به وسط صفحه
+            return (cv.winfo_width() / 2 + (lon * k + view["x"] + span / 2) % span - span / 2,
+                    cv.winfo_height() / 2 - lat * k + view["y"])
+
+        def scale():                                # در زوم ۱ هم کل کادر پر است
+            return max(cv.winfo_width() / 360, cv.winfo_height() / 180, 0.01) * view["z"]
+
+        def clamp():                                # چپ/راست بی‌انتها؛ بالا/پایین تا لبه‌ی نقشه
+            span, room = scale() * 360, max(0.0, (scale() * 180 - cv.winfo_height()) / 2)
+            view["x"] = (view["x"] + span / 2) % span - span / 2
+            view["y"] = min(room, max(-room, view["y"]))
 
         def draw(_e=None):
             cv.delete("all")
             w, h = cv.winfo_width(), cv.winfo_height()
-            for lon in range(-180, 181, 30):
-                cv.create_line(*xy(lon, 90), *xy(lon, -90), fill=th()["grid"])
-            for lat in range(-90, 91, 30):
-                cv.create_line(*xy(-180, lat), *xy(180, lat), fill=th()["grid"])
-            k = min(w / 360, h / 180) * view["z"]
+            clamp()
+            k = scale()
+            span, mx = 360 * k, w / 2                   # mx: حاشیه‌ی بیرون صفحه تا هنگام کشیدن جای خالی نیفتد
             ox, oy = w / 2 + view["x"], h / 2 + view["y"]
-            for ring, (x0, y0, x1, y1) in zip(land, bbox):          # T3.4: حلقه‌های خارج از صفحه رسم نمی‌شوند
-                if ox + x1 * k < 0 or ox + x0 * k > w or oy - y0 * k < 0 or oy - y1 * k > h:
-                    continue
-                cv.create_polygon([c for lon, lat in ring for c in (ox + lon * k, oy - lat * k)],
-                                  fill=th()["land"], outline=th()["edge"])
+            copies = [ox + n * span for n in (-2, -1, 0, 1, 2)]
+            for base in copies:
+                for lon in range(-180, 180, 30):
+                    x = base + lon * k
+                    if -mx <= x <= w + mx:
+                        cv.create_line(x, oy - 90 * k, x, oy + 90 * k, fill=th()["grid"])
+            for lat in range(-90, 91, 30):
+                cv.create_line(-mx, oy - lat * k, w + mx, oy - lat * k, fill=th()["grid"])
+            for base in copies:
+                for ring, (x0, y0, x1, y1) in zip(land, bbox):          # T3.4: حلقه‌های خارج از صفحه رسم نمی‌شوند
+                    if base + x1 * k < -mx or base + x0 * k > w + mx or oy - y0 * k < 0 or oy - y1 * k > h:
+                        continue
+                    cv.create_polygon([c for lon, lat in ring for c in (base + lon * k, oy - lat * k)],
+                                      fill=th()["land"], outline=th()["edge"])
             for cc, (lat, lon, accs) in groups.items():
-                ds = [a["delay_ms"] for a in accs if (a.get("delay_ms") or 0) > 0]
-                best = min(ds) if ds else 0
-                color = ("#3ecf6a" if 0 < best < 500 else "#f0c040" if 0 < best < 1500 else
-                         "#e25555" if best or any(a.get("last_test") for a in accs) else "#9aa4ab")
+                ds = [a["delay_ms"] for a in accs]          # همه‌ی اکانت‌های روی نقشه دیلی دارند
+                best = min(ds)
+                color = "#3ecf6a" if best < 500 else "#f0c040" if best < 1500 else "#e25555"
                 x, y = xy(lon, lat)
                 if not -20 <= x <= w + 20 or not -20 <= y <= h + 20:
                     continue
@@ -424,8 +558,14 @@
                 x, y = xy(mp[1], mp[0])
                 if -20 <= x <= w + 20 and -20 <= y <= h + 20:
                     cv.create_polygon(x, y - 12, x + 12, y, x, y + 12, x - 12, y, fill="#b46bff", outline="white", width=2, tags=("me",))
+                    mcc = (state.get("me") or {}).get("cc")       # پرچم کشوری که الان در آن هستم
+                    flag = self.tdash_flag(mcc, 30) if mcc in COUNTRIES else None
+                    if flag:
+                        cv.create_image(x, y - 15, image=flag, anchor="s", tags=("me",))
                     cv.create_text(x, y + 23, text="You", fill="#5a2a99" if pref["light"] else "#e6d4ff",
                                    font=("Segoe UI", 8, "bold"), tags=("me",))
+            if state.get("fx"):                        # MP1: قوس‌های متحرک (158b)
+                state["fx"].redraw()
 
         def cc_at():
             tags = cv.gettags("current")
@@ -450,6 +590,7 @@
 
         def press(e):
             view["drag"] = (e.x, e.y)
+            view["moved"] = 0
             cc = cc_at()
             if cc:
                 ids = [a["id"] for a in groups[cc][2] if self.acc_tree.exists(a["id"])]
@@ -460,11 +601,19 @@
         def drag(e):
             if view["drag"]:
                 dx, dy = e.x - view["drag"][0], e.y - view["drag"][1]
+                before = view["y"]
                 view["x"] += dx
                 view["y"] += dy
+                clamp()
+                dy = view["y"] - before
                 view["drag"] = (e.x, e.y)
+                view["moved"] += abs(dx) + abs(dy)
                 cv.delete("tip")
-                cv.move("all", dx, dy)        # T3.4: جابه‌جایی ارزان؛ رسم کامل بعد از رها کردن
+                if view["moved"] > cv.winfo_width() / 4:    # کشیدن طولانی: بخش بعدی نقشه رسم شود
+                    view["moved"] = 0
+                    draw()
+                else:
+                    cv.move("all", dx, dy)        # T3.4: جابه‌جایی ارزان؛ رسم کامل بعد از رها کردن
 
         def release(_e=None):
             if view["drag"]:
@@ -568,6 +717,8 @@
         cv.bind("<MouseWheel>", zoom)
         cv.bind("<Double-Button-1>", reset)
         cv.bind("<Button-3>", menu)
+        state["fx"] = MapArcs(self, cv, win, xy, lambda: groups, lambda: state.get("me"), lambda: th()["bg"])
+        state["fx"].dragging = lambda: bool(view["drag"])
         refresh()
         pulse_tick()
         return win
@@ -608,7 +759,8 @@
             if not accts:
                 self.tun_status.config(text=fa_text('TCP ping is meaningless for Hysteria2/TUIC/WireGuard (UDP); use Real delay'))
                 return "break"
-        targets = [{"id": a["id"], "name": a["name"], "address": a["address"], "port": a["port"]} for a in accts]
+        targets = [{"id": a["id"], "name": a["name"], "address": a["address"], "port": a["port"],
+                    "was_ok": (a.get("delay_ms") or 0) > 0 or any(health_samples(a))} for a in accts]
         url, tmo = self.test_cfg("test_url"), int(self.test_cfg("test_timeout_ms"))
         tcp_tmo = int(self.test_cfg("tcp_timeout_ms")) / 1000.0
         workers = TCP_PING_WORKERS if kind == "tcp" else max(1, int(self.test_cfg("test_concurrency")))
@@ -617,6 +769,7 @@
         self._test_stat = {"kind": kind, "n": len(targets), "done": 0, "ok": 0, "bad": 0, "udp": skipped_udp}
         self.test_bar.config(maximum=len(targets), value=0)
         self.test_cancel_btn.state(["!disabled"])
+        self.acc_progress_sync()
         self.tun_status.config(text=f"Testing 0/{len(targets)} ...")
 
         def job():
@@ -624,16 +777,33 @@
             if kind == "real":
                 tags, skipped, clash = self.test_core_ready()
 
-            def one(t):
+            def probe(t, factor):                    # factor = ضریب مهلت (تلاش دوم دو برابر)
                 if kind == "tcp":
-                    return tcp_ping(t["address"], t["port"], tcp_tmo)
+                    return tcp_ping(t["address"], t["port"], tcp_tmo * factor)
                 tag = tags.get(t["id"])
                 if not tag:
                     raise UnsupportedAccount(skipped.get(t["id"], "unsupported"))
-                ms = clash.delay(tag, url, tmo)
+                ms = clash.delay(tag, url, min(tmo * factor, 60000))
                 if ms <= 0:
                     raise CoreError("timeout")
                 return ms
+
+            def lost():                              # هسته‌ی تست وسط کار از دست رفته؟
+                tc = self.tcore
+                return kind == "real" and (tc is None or not tc.running() or tc.clash is not clash)
+
+            def one(t):
+                for factor in (1, 2):
+                    try:
+                        return probe(t, factor)
+                    except UnsupportedAccount:
+                        raise
+                    except Exception:
+                        if lost():
+                            raise TestAborted()
+                        # اکانتی که قبلا سالم بوده با یک شکست «مرده» نمی‌شود: یک تلاش دیگر با مهلت بیشتر
+                        if factor == 2 or not t["was_ok"] or self._test_cancel.is_set():
+                            raise
 
             def res(t, ok, val):
                 self._bgq.put((self.acc_test_result, (True, (kind, t["id"], ok, val))))
@@ -662,6 +832,7 @@
         self.log(f"full test: {scope} ({len(ft['ids'])} accounts)")
         self.ft_btn.state(["!disabled"])
         self.ft_bar["value"] = 0
+        self.acc_progress_sync()
         self.ft_tick()
 
         def finish(i):
@@ -679,6 +850,7 @@
             self.ft_btn.state(["disabled"])
             self.ft_bar["value"] = 0 if stopped else 1000
             self.ft_lbl.config(text=msg)
+            self.acc_progress_sync()
             self.tun_status.config(text=msg)
             self.log(msg)
             self.toast(msg)
@@ -740,13 +912,19 @@
     def acc_test_result(self, ok, payload):                  # thread اصلی
         kind, aid, good, val = payload
         st = self._test_stat
+        if isinstance(val, TestAborted):            # نتیجه‌ای نداریم: وضعیت قبلی اکانت دست نمی‌خورد
+            st["done"] = st.get("done", 0) + 1
+            st["aborted"] = st.get("aborted", 0) + 1
+            self.test_bar["value"] = st["done"]
+            return
         with self.tstore.lock:
             a = self.tstore.get_account(aid)
             if a is not None:
                 ready = os.path.isfile(xray_exe_path())
+                picked = core_pref_apply(a, (self.tstore.data.get("settings") or {}).get("core_pref"), ready)   # کومبوی هسته
                 if kind == "real":                                    # 7.4: هسته‌ی استفاده‌شده
                     try:
-                        used = resolve_core(a, ready)
+                        used = resolve_core(picked, ready)
                     except UnsupportedAccount:
                         used = ""
                     if good and used != a.get("core_used", ""):
@@ -765,7 +943,7 @@
                         if aid in self.__dict__.get("_flipping", ()):      # 7.3: هسته‌ی دوم هم جواب نداد
                             a.pop("core_learned", None)
                         else:
-                            other = core_flip(a, ready, detail)
+                            other = core_flip(a, ready, detail) if picked is a else ""   # انتخاب کلی: امتحان هسته‌ی دیگر بی‌اثر است
                             if other:
                                 a["core_learned"] = other
                                 a["health_hist"] = hist        # تلاش اول در سابقه‌ی سلامت حساب نمی‌شود
@@ -777,17 +955,22 @@
         self.tun_status.config(text=f"Testing {st['done']}/{st['n']}   OK {st['ok']} · Dead {st['bad']}")
         if not getattr(self, "_acc_refresh_pending", False):
             self._acc_refresh_pending = True
-            self.after(400, self._acc_refresh_later)
+            self.after(self._acc_gap, self._acc_refresh_later)
+
+    _acc_gap = 400
 
     def _acc_refresh_later(self):
         self._acc_refresh_pending = False
         txt = self.tun_status.cget("text")               # پیام نهایی (Done/Cancelled) پاک نشه
+        t0 = time.monotonic()
         self.acc_refresh()
+        self._acc_gap = int(min(15000, max(400, (time.monotonic() - t0) * 15000)))     # جدول بزرگ = تازه‌سازی کمتر
         self.tun_status.config(text=txt)
 
     def acc_test_done(self, ok, res):
         self._test_busy = False
         self.test_cancel_btn.state(["disabled"])
+        self.acc_progress_sync()
         self._tcore_last = time.time()
         self.after(int(self.test_cfg("test_core_idle_s")) * 1000 + 500, self.tcore_idle_check)
         st = self._test_stat
@@ -802,6 +985,9 @@
             return
         cancelled = self._test_cancel.is_set() and st.get("done", 0) < st.get("n", 0)
         extra = fa_text(' · UDP rejected {0}').format(st['udp']) if st.get("udp") else ""
+        if st.get("aborted"):
+            extra += fa_text(' · not tested (test core restarted) {0}').format(st['aborted'])
+            self.log(f"test: core restarted during the run, {st['aborted']} accounts not tested")
         best = fastest_account(self.acc_selected(True))
         tail = f" · fastest {best['delay_ms']} ms ({best['name']})" if best else ""
         self.acc_done(f"{'Cancelled' if cancelled else 'Done'}: {st['done']}/{st['n']} · OK {st['ok']} · Dead {st['bad']}{extra}{tail}")

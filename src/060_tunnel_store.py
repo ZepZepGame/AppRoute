@@ -59,9 +59,16 @@ class TunnelStore:
     def accounts(self):
         return self.data["accounts"]
 
+    _index = None
+
     def get_account(self, aid):
         with self.lock:
-            return next((a for a in self.accounts if a["id"] == aid), None)
+            accts, index = self.accounts, self._index or {}
+            n = index.get(aid)
+            if n is None or n >= len(accts) or accts[n]["id"] != aid:       # لیست عوض شده: نمایه از نو
+                index = self._index = {a["id"]: i for i, a in enumerate(accts)}
+                n = index.get(aid)
+            return None if n is None else accts[n]
 
     def add_accounts(self, accts, mode="skip"):
         """mode: skip = تکراری‌ها رد شن | replace = جایگزین (id و نتایج تست حفظ می‌شه). -> (added, skipped, replaced)"""

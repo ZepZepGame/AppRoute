@@ -203,14 +203,12 @@
                 self.log(f"failover: revert error {type(res).__name__}")
         self.run_bg(job, done)
 
-    def failover_menu_build(self, parent):
-        mb = ttk.Menubutton(parent, text="Failover")
-        m = tk.Menu(mb, tearoff=0)
+    def failover_menu_build(self, menu):
+        m = tk.Menu(menu, tearoff=0)
         self.o_failover = tk.BooleanVar(value=bool(self.settings.get("failover_on")))
         m.add_checkbutton(label="Enabled (switch automatically)", variable=self.o_failover, command=self.failover_toggle)
         m.add_command(label="Settings...", command=self.failover_dialog)
         m.add_command(label="Status...", command=self.failover_status)
         m.add_command(label="Revert all to primary", command=self.failover_revert)
-        mb["menu"] = m
-        mb.pack(side="left")
+        menu.add_cascade(label="Failover", menu=m)          # زیرمجموعه‌ی دکمه‌ی Add
 

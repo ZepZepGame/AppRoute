@@ -5,9 +5,14 @@
             rt = self.tstore.data.get("routing") or {}
             n_rules, n_sets = len(rt.get("rules") or []), len(rt.get("rule_sets") or [])
         self.log(f"routing: saved ({n_rules} rules, {n_sets} rule sets, strategy={rt.get('domain_strategy') or 'default'})")
-        if self.tunnel_live and self.core.running():
+        wide = self.wide_rules_sig()
+        if wide or self.core.running():
             try:
-                self.tunnel_sync()
+                if (wide or self.tunnel_live or self.guards_active() or self.tunnel_all_on() or self.lockdown_on()
+                        or self.monitor_wanted() or getattr(self, "_connected", False)):
+                    self.tunnel_sync()
+                else:
+                    self.tunnel_drop()
                 self.tun_status.config(text=fa_text('Routing & DNS applied (core restarted)'))
             except ProxyError as e:
                 self.log(f"routing: apply failed: {e}")
@@ -92,14 +97,40 @@
         rp = ttk.Frame(nb, padding=8)
         nb.add(rp, text=" Rules ")
         ttk.Label(rp, foreground=grey, wraplength=640, justify="left",
-                  text=fa_text("Rules apply in order (top = higher priority) to tunneled programs' traffic only. proxy = through that program's account, direct = direct, block = cut. Double-click = edit.")).pack(anchor="w")
+                  text=fa_text('Rules apply in order (top = higher priority). "Apply to" picks which traffic a rule matches. proxy = through the program\'s account (other traffic: the System tunnel or default account), direct = direct, block = cut. Double-click = edit.')).pack(anchor="w")
         rt = table(rp, (("n", "#", 36), ("type", "Type", 110), ("value", "Value", 300), ("action", "Action", 70),
-                        ("note", "Note", 140)))
+                        ("scope", "Apply to", 140), ("note", "Note", 140)))
+
+        scope_labels = {"tunneled": "Tunneled programs", "apps": "Selected programs", "all": "Whole system",
+                        "account": "Selected accounts"}
+        by_label = {v: k for k, v in scope_labels.items()}
+        pickable = [it for it in self.items if self.inst_on(it) or any(self.tunnel_entries(it).values())]
+        names = {it["id"]: it["name"] for it in self.items}
+
+        accounts = list(self.tstore.accounts)
+        acc_names = {a["id"]: a.get("name") or a["id"] for a in accounts}
+
+        def scope_text(r):
+            sc = r.get("scope") or "tunneled"
+            if sc == "account":
+                got = [acc_names[i] for i in r.get("accounts") or [] if i in acc_names]
+                return fa_text(", ").join(got) if got else fa_text("No account (rule is off)")
+            if sc != "apps":
+                return fa_text(scope_labels[sc])
+            got = [names[i] for i in r.get("apps") or [] if i in names]
+            return fa_text(", ").join(got) if got else fa_text("No program (rule is off)")
+
+        def shared_exe(ids):
+            """RL11: برنامه‌هایی که exe مشترک دارند و با مسیر جدا نمی‌شوند."""
+            ent = {it["id"]: {p.lower() for v in self.tunnel_entries(it).values() for p in v} for it in pickable}
+            own = set().union(*[ent.get(i, set()) for i in ids
+                                if not any(it["id"] == i and self.inst_on(it) for it in pickable)])
+            return [names[i] for i, e in ent.items() if i not in ids and e & own]
 
         def refresh_rules(select=()):
             rt.delete(*rt.get_children())
             for i, r in enumerate(work["rules"]):
-                rt.insert("", "end", iid=str(i), values=(i + 1, r.get("type"), r.get("value"), r.get("action"), r.get("note", "")))
+                rt.insert("", "end", iid=str(i), values=(i + 1, r.get("type"), r.get("value"), r.get("action"), scope_text(r), r.get("note", "")))
             for i in select:
                 if rt.exists(str(i)):
                     rt.selection_add(str(i))
@@ -128,20 +159,91 @@
                 row=3, column=1, sticky="w", pady=3)
             ttk.Label(f, text="Note").grid(row=4, column=0, sticky="w", pady=3, padx=(0, 10))
             EditEntry(f, vn, width=48).grid(row=4, column=1, sticky="ew", pady=3)
+            vs = tk.StringVar(value=scope_labels[rule.get("scope") or "tunneled"])
+            ttk.Label(f, text="Apply to").grid(row=5, column=0, sticky="w", pady=3, padx=(0, 10))
+            ttk.Combobox(f, textvariable=vs, values=list(scope_labels.values()), state="readonly", width=24).grid(
+                row=5, column=1, sticky="w", pady=3)
+            picked = set(rule.get("apps") or [])
+            box = ttk.Frame(f)
+            box.grid(row=6, column=1, sticky="ew", pady=3)
+            av = ttk.Treeview(box, columns=("app",), show="", height=6, selectmode="browse")
+            av.pack(side="left", fill="both", expand=True)
+            bar = ttk.Scrollbar(box, orient="vertical", command=av.yview)
+            bar.pack(side="right", fill="y")
+            av.configure(yscrollcommand=bar.set)
+
+            def mark(it):
+                return ("\u2611 " if it["id"] in picked else "\u2610 ") + it["name"]
+            for i, it in enumerate(pickable):
+                av.insert("", "end", iid=str(i), values=(mark(it),))
+
+            def toggle(row):
+                if row:
+                    it = pickable[int(row)]
+                    picked.symmetric_difference_update({it["id"]})
+                    av.item(row, values=(mark(it),))
+            av.bind("<ButtonRelease-1>", lambda e: toggle(av.identify_row(e.y)))
+            av.bind("<space>", lambda e: toggle(av.focus()))
+
+            picked_acc = set(rule.get("accounts") or [])      # RA1
+            abox = ttk.Frame(f)
+            abox.grid(row=6, column=1, sticky="ew", pady=3)
+            cv = ttk.Treeview(abox, columns=("acc",), show="", height=6, selectmode="browse")
+            cv.pack(side="left", fill="both", expand=True)
+            cbar = ttk.Scrollbar(abox, orient="vertical", command=cv.yview)
+            cbar.pack(side="right", fill="y")
+            cv.configure(yscrollcommand=cbar.set)
+
+            def amark(a):
+                return ("\u2611 " if a["id"] in picked_acc else "\u2610 ") + acc_names[a["id"]]
+            for i, acc in enumerate(accounts):
+                cv.insert("", "end", iid=str(i), values=(amark(acc),))
+
+            def atoggle(row):
+                if row:
+                    acc = accounts[int(row)]
+                    picked_acc.symmetric_difference_update({acc["id"]})
+                    cv.item(row, values=(amark(acc),))
+            cv.bind("<ButtonRelease-1>", lambda e: atoggle(cv.identify_row(e.y)))
+            cv.bind("<space>", lambda e: atoggle(cv.focus()))
+
+            def show_apps(*_a):
+                for frame, scope in ((box, "apps"), (abox, "account")):
+                    if by_label.get(vs.get()) == scope:
+                        frame.grid()
+                    else:
+                        frame.grid_remove()
+            vs.trace_add("write", show_apps)
+            show_apps()
             vt.trace_add("write", lambda *a: hl.config(text=rule_help(vt.get())))
             hl.config(text=rule_help(vt.get()))
             res = {}
 
             def ok():
-                cand = {"type": vt.get(), "value": tx.get("1.0", "end").strip(), "action": va.get(), "note": vn.get()}
+                cand = {"type": vt.get(), "value": tx.get("1.0", "end").strip(), "action": va.get(), "note": vn.get(),
+                        "scope": by_label.get(vs.get(), "tunneled"),
+                        "apps": [it["id"] for it in pickable if it["id"] in picked],
+                        "accounts": [a["id"] for a in accounts if a["id"] in picked_acc]}
                 c, e = validate_rule(cand, {s["tag"] for s in work["rule_sets"]})
                 if e:
                     messagebox.showerror("Routing rule", e, parent=sub)
                     return
+                if c.get("scope") == "apps":
+                    if not c["apps"]:
+                        messagebox.showerror("Routing rule", fa_text("Select at least one program."), parent=sub)
+                        return
+                    others = shared_exe(c["apps"])
+                    if others and not messagebox.askyesno("Routing rule", fa_text(
+                            "These items share the same exe, so the rule also affects them: {0}\nContinue?").format(
+                            fa_text(", ").join(others)), parent=sub):
+                        return
+                if c.get("scope") == "account" and not c["accounts"]:
+                    messagebox.showerror("Routing rule", fa_text("Select at least one account."), parent=sub)
+                    return
                 res["v"] = c
                 sub.destroy()
             bf = ttk.Frame(f)
-            bf.grid(row=5, column=0, columnspan=2, sticky="e", pady=(10, 0))
+            bf.grid(row=7, column=0, columnspan=2, sticky="e", pady=(10, 0))
             ttk.Button(bf, text="Cancel", command=sub.destroy).pack(side="right", padx=(6, 0))
             ttk.Button(bf, text="OK", command=ok).pack(side="right")
             sub.bind("<Escape>", lambda e: sub.destroy())
@@ -254,6 +356,25 @@
             m.add_command(label="clipboard", command=lambda f=fn: f("clip"))
             mb["menu"] = m
             mb.pack(side="left", padx=(8 if title == "Import" else 0, 4))
+
+        ready = self.READY_RULES        # لیست در 374 (منوی راست‌کلیک و پنجره‌ی ویرایش هم از آن استفاده می‌کنند)
+
+        def add_ready(rule):
+            c, e = validate_rule(rule)
+            if e:
+                messagebox.showerror("Routing rule", e, parent=dlg)
+                return
+            c["note"] = fa_text(c.get("note", ""))[:80]
+            if not any(self._rule_key(r) == self._rule_key(c) for r in work["rules"]):
+                at = 0 if c["action"] == "block" else len(work["rules"])     # بستن‌ها بالاتر از قانون‌های تونل
+                work["rules"].insert(at, c)
+                refresh_rules([at])
+        mb = ttk.Menubutton(bar, text="Ready rules")
+        rm = tk.Menu(mb, tearoff=0)
+        for title, rule in ready:
+            rm.add_command(label=title, command=lambda r=rule: add_ready(r))
+        mb["menu"] = rm
+        mb.pack(side="left", padx=(8, 4))
         rt.bind("<Double-1>", rule_edit)
         rt.bind("<Delete>", rule_delete)
 

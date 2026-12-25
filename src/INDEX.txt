@@ -6,6 +6,8 @@
     ProcScanner, JobTracker, bring_to_front, __init__, cmdline, _read_cmdline, _details, snapshot, __init__, watch, _watch_loop, dispatch, image_path, create, pids, close, cb
 040_edit_support_drop.py  (7 KB)
     EditEntry, DropHook, __init__, _on_change, reset_history, _set, undo, redo, _sel, copy, cut, delete_sel, paste, select_all, _ctrl, _popup, __init__, hook, _hook_one, _files, _wndproc
+041_resize_hook.py
+    WR1: resize_rect (خالص)، ResizeHook (WM_NCLBUTTONDOWN روی لبه‌ها -> کادر خط‌چین، اعمال با رها کردن، Esc لغو؛ ساخت در install_drop از 310)
 050_accounts_import.py  (26 KB)
     normalize_account, new_account, account_key, b64decode_text, b64url_nopad, _truthy, _split_hostport, _parse_authority, _fmt_host, _apply_stream, _stream_query, _finish, parse_vmess, _std_link_parts, parse_vless, parse_trojan, parse_ss, parse_hysteria2, parse_tuic, parse_wireguard, parse_socks_http, parse_link, _q, account_to_link, parse_text_blob, parse_userinfo, fetch_url, filter_accounts, v2rayn_item_to_account, v2rayn_find, _v2rayn_read_db, _v2rayn_read_json, import_v2rayn, rx, s
 060_tunnel_store.py  (8 KB)
@@ -17,7 +19,8 @@
 090_outbounds.py  (22 KB)
     ConfigError, UnsupportedAccount, acct_tag, group_ref, find_group, group_members, group_outbound, _alpn_list, _regex_escape, exe_to_regex, dir_to_regex, app_patterns, _tls_block, _transport_block, account_to_outbound, manual_proxy_outbound, dns_server_from_url, _ruleset_obj, parse_direct_extra, _custom_rule_matcher, split_rule_values, validate_rule, validate_rule_set, validate_routing, routing_to_json, routing_from_json
 095_xray_config.py  (فاز XR: توابع خالص بدون I/O)
-    CORE_CHOICES, XRAY_PROTOCOLS, XRAY_ONLY_NETWORKS, XRAY_NETWORKS, XRAY_NEEDED_TEXT, xray_required, resolve_core, _xray_stream, account_to_xray_outbound, xray_link, build_xray_config, xray_sidecar
+    CORE_CHOICES, XRAY_PROTOCOLS, XRAY_ONLY_NETWORKS, XRAY_NETWORKS, XRAY_NEEDED_TEXT, xray_required, resolve_core, core_pref_apply, core_flip, _xray_stream, account_to_xray_outbound, xray_link, build_xray_config, xray_sidecar
+    (کومبوی هسته‌ی تب تونل: core_pick_build/selected و core_short_text در 374؛ settings[core_pref] در tunnel.json)
 096_xray_manager.py  (فاز XR: XrayManager(CoreManager) — نصب/اجرا/پایش هسته‌ی Xray کنار sing-box)
     XrayManager: exe_path, version, _probe_version, release_info, install, cleanup_old, check_config, start (و متدهای ارثی از CoreManager: stop/poll/log_tail/...)
 100_singbox_config.py  (14 KB)
@@ -33,6 +36,8 @@
     BackupError, BackupNeedsPassword, crypto_available, _bk_key, backup_encrypt, backup_decrypt, backup_strip_secrets, backup_ai_reveal, backup_ai_restore, backup_build_zip, backup_read_zip, backup_days, backup_load_daily, _sc_parts, _acct_loose, _acct_has_secret, _sub_sig, _group_sig, backup_preview, backup_merge, backup_replace, tunnel_backup_dump, tunnel_backup_parse
 150_ai_client.py  (11 KB)
     _dpapi, protect_secret, unprotect_secret, ai_normalize, build_prompt, AIError, _NoRedirect, ai_base_url, ai_is_local, ai_headers, ai_build_request, _ai_open, ai_chat, ai_list_models, redirect_request, content, clean
+151_ai_files.py  (NA3: خالص/بدون UI)
+    AI_DOC_EXT/MAX_*, ai_doc_text (docx/xlsx/pptx با zipfile؛ pdf با pypdf اختیاری)؛ استفاده در ai_chat_attach_one (301)
 155_lock_logic.py  (4 KB)
     LOCK_DEFAULTS, LOCK_ITERS, LOCK_MIN_LEN, DPAPI_KEY, lock_make, lock_rec_ok, lock_check, lock_delay, lock_idle_due, lock_reset_cli, dpapi_wrap, dpapi_unwrap
 156_i18n.py  (4 KB)
@@ -43,10 +48,15 @@
 156f_i18n_fix.py — بازنویسی دستی جمله‌های fa (FA_FIX با کلید sha1؛ قبل از 156e در parts.txt)
 156e_i18n_pure.py — FA2: پاک‌سازی متن فارسی از واژه‌ی انگلیسی (FA_TERMS, fa_pure)، راست‌به‌چپ و justify
 157_theme.py  (10.1-10.6: THEME_DEFAULTS, ACCENTS, THEME_PALETTES, hex_rgb/mix/luminance/contrast_fg, theme_resolve/palette/remap/normalize/fonts, ease_out, fx_ms, theme_style (ttkـclam), theme_tk_options, theme_recolor, dwm_style, Animator, row_tag (زبرا/hover), 10.6: pulse_on/spinner_frame/count_value/flash_tint/toast_alpha, Tip (tooltip))
+157a_theme_round.py  (UI1/UI2-1: ROUND_RADIUS, round_coverage, round_image, round_element, RoundLabel (UI1-4: دکمه‌ی گرد Mini 245/246 و سربرگ پنل AI 180), theme_round؛ کلید/منودکمه/تب گوشه‌گرد؛ صدا از آخر theme_style در 157)
 157b_msgbox.py  (مسیج‌باکس تیره: MSG_PAL, msgbox_theme (از theme_apply در 356), msgbox_dialog, msgbox_install روی tkinter.messagebox)
     300: sel_actions_sync (دکمه‌های ردیف انتخاب‌شده) — 320: autostart_query/autostart_sync (وضعیت واقعی تسک؛ Settings و منوی ⋯/راست‌کلیک Mini)
 158_update_report.py  (منطق خالص 9C.13)
     UPDATE_DEFAULTS, REPORT_HOOK, version_tuple, version_newer, update_manifest_parse, update_due, update_status, update_download, update_backup, update_apply_cmd, report_scrub, report_build, report_preview, report_dir, report_queue_add, report_queue_list, report_send, report_flush
+158b_map_arcs.py  (MP1-MP15: قوس‌های متحرک نقشه؛ استفاده در acc_map از 260)
+    MAPFX_*, mapfx_curve/at/width/state/links/blend, MapArcs (sample, redraw, paint, move_icon, labels, card, enter/leave, server_card, step, loop)
+379_app_map_fx.py  (متدهای App)
+    mapfx_settings (جعبه‌ی Map در settings_tab_general از 359)
 159_win_proxy.py  (توابع سطح ماژول، P6)
     WINPROXY_KEY/BYPASS, SYSPROXY_MODES/LABELS, WinReg, MemReg (رجیستری ساختگی برای تست), win_proxy_get/set/pac_set/clear/restore/refresh, winhttp_proxy, pac_text
 160_mouse_uia.py  (24 KB)
@@ -55,12 +65,22 @@
     SNIP_*, snip_normalize, snip_check, snip_match, snip_paste, TextExpander, running, start, stop, _paste, _run, _loop
 170_autofill_capture.py  (24 KB)
     fill_norm, parse_custom_fields, plan_fill, run_fill, HotKey, foreground_target, ProfileDialog, fit_size, bgra_to_rgb, crop_bgra, png_bytes, dpi_aware, _gdi_render, _dib_header, grab_screen, scale_bgra, jpeg_bytes, image_data_url, shot_of_rect, RegionPicker, __init__, running, start, stop, _run, __init__, save, chunk, __enter__, __exit__, draw, draw, __init__, press, move, release
+171_clip_image.py
+    NA5: dib_to_bgra (خالص)، clipboard_image (CF_DIB ویندوز)
+172_qr.py  (QR1: خالص/بدون UI)
+    qr_reader, qr_maker, qr_decode (zxing-cpp), qr_on_white, qr_load_image (GDI+), qr_ppm (segno), qr_is_sub_url
+377_app_qr.py  (متدهای App، QR1 — بعد از 376 در parts.txt)
+    qr_warn, qr_from_file, qr_from_clipboard, qr_from_screen, qr_scan, qr_import, qr_show (دستورها در acc_commands و منوی Add از 260)
 175_hotkeys_ipc.py  (11 KB)
     HOTKEY_DEFAULTS, HK_MODS, HK_KEYS, IPC_FILE, IPC_CMDS, parse_hotkey, format_hotkey, hotkey_validate, HotkeyManager (RegisterHotKey در thread)، cli_command, ipc_send, IpcServer (127.0.0.1 + توکن)، make_cli_shortcut
 180_ai_panel.py  (18 KB)
     ui_font_family, is_rtl, md_segments, sel_spans/sel_norm/sel_text/sel_adjust/ai_text_limit (Q6: کم/زیاد متن گرفته‌شده، AI_TEXT_MAX)، place_panel, work_area, window_title, history_matches, history_export_text, AIHistory, AIPanel (متدهای Q6: build_source_editor, src_set, src_modified, sel_step(edge, delta), cur_unit/unit_cycle (SEL_UNITS), sel_reset, src_info, commit_source)، held_mods, __init__, clamp, trim, record, save, search, delete, clear, __init__, drag_start, drag_move, resize, toggle_pin, pointer_inside, watch_outside, countdown, close, ask_question, first_prompt, submit, ask, on_delta, on_done, show_view, render, copy_answer
+180a_rtl_text.py  (متن فارسی در tk.Text: has_rtl, bidi_strip, rtl_layout, rtl_insert, rtl_bind, rtl_entry_bind؛ استفاده در 180، 190، 247، 301)
+    گفتگوی Mini و تب AI یکی است: ai_chat_submit (301) و mini_chat_sync (247)
+180b_rtl_native.py
+    تایپ فارسی: RtlNative — EDIT ویندوز روی Entry/Combobox/Text دارای فوکوس وقتی کیبورد راست‌به‌چپ یا متن فارسی است؛ نصب: rtl_native_install در 240
 190_ai_dialogs.py  (18 KB)
-    QuestionsDialog, AIHistoryWindow, WrapBar, __init__, rows, refresh, show, commit, on_select, add, remove, move, conflict_with, record, save, __init__, refresh, picked, show, put_clipboard, copy_answer, copy_all, delete, delete_all, export, __init__, add_group, _on_configure, relayout
+    QuestionsDialog, AIHistoryWindow, WrapBar, __init__, rows, refresh, show, commit, on_select, add, remove, move, conflict_with, record, save, __init__, refresh, picked, show, put_clipboard, copy_answer, copy_all, delete, delete_all, export, __init__, add_group, set_group_visible (N15), _on_configure, _later, relayout
 198_images.py  (48 KB، B6 — تولیدشده؛ دستی ادیت نشود)
     IMG_DATA (PNG base64: app16/20/24/32/48، ok|off|warn|bad18/20/27/30، vpn16، direct16، wait16)، img_asset(widget, name) -> PhotoImage کش‌شده
     (استفاده: سینی 200، brand_window 330، نشانگر 362، خط وضعیت 373، دکمه‌ی Connect 364، منوی ردیف 363)
@@ -70,6 +90,7 @@
     load_special_templates, _base, special_kind, special_title, parse_chromium_profiles, parse_firefox_profiles, special_profiles, find_special_apps, build_special_args, build_special_cmdline, suggest_special_name, set_priority, spawn_unelevated, adv_launch, parse_hhmm, schedule_key, HistStore, hist_summary, fuzzy_score, rgba_png, icon_color, fallback_bgra, cooldown_step, key, __init__, _run, session, cooldown, rows, row, chunk, box
 220_flags_icons.py  (39 KB)
     flag_rgba, flag_pixels, compose_icon, parse_icon_ref, icon_source, win_icon_bgra, IconStore, wrap_name, grid_slot, blend, dot, render, __init__, get, load, _work, _done
+226_drag_select.py  (DS: drag_range, box_cells, DragSelect — کادر خط‌چین انتخاب با درگ برای همه‌ی Treeviewها؛ ساخت در build_notebook از 250؛ tv._row_drag = فقط از فضای خالی؛ نمای آیکونی: box_update/box_end در 230)
 230_icon_grid.py  (11 KB)
     IconGrid, __init__, request, scroll, yview_cmd, layout, redraw, draw_cell, see, at, select, select_many, toggle, on_press, on_drag, on_release, on_double, on_menu, on_wheel, on_key, on_motion, show_tip, hide_tip
 232_failover_logic.py  (3 KB)
@@ -92,6 +113,8 @@
     mini_detail (Q3), mini_text_now (Q3), mini_conf, mini_active, mini_startup, mini_toggle, mini_reserve_on, mini_enter, mini_shutdown, mini_exit, mini_tray_sync, mini_close_request, mini_vars, mini_options_menu, mini_fill_monitors, mini_opt_changed, mini_build, mini_menu, mini_text, mini_hover, mini_net_draw (نمایشگر نمودار+گیج روی همه‌ی تب‌ها)، mini_fullscreen, mini_tick, mini_fa (W5)، on_minimize/minimize_to_mini (W6)، U32: mini_wd_bind_all/mini_wd_press/mini_wd_motion/mini_wd_release/mini_wd_ghost/mini_dock_to (درگ خود نوار Mini و چسبیدن به لبه؛ هوک Canvasها در 238/239، اتصال در mini_fill از 246)
 246_app_mini_panels.py  (14 KB)
     (متدهای App) MINI_TAB_NAMES, mini_button, mini_toast, mini_popup, mini_set_tab, mini_fill, mini_tab_programs, mini_tab_tunnel, mini_tip, mini_build_tunnel, mini_ctl_update, mini_core_menu, mini_lockdown_toggle, mini_all_toggle (Q4), mini_sysproxy_menu (Q4), mini_sysproxy_set (Q4), mini_private_text/mini_private_toggle/mini_tab_ai/mini_ai_history (Q4، تب AI), mini_acc_pick, mini_use_ref, mini_chip_click, mini_chip_menu, mini_tab_traffic, mini_app_icon, mini_build_traffic, mini_tr_click, mini_tr_do, mini_panel_tick
+247_app_mini_chat.py
+    NM1: mini_chat_build/focus/send/pump/step/show/copy (کادر چت در تب AI نوار افقی Mini؛ فراخوانی از mini_tab_ai در 246)
 250_app_storage_ui.py  (24 KB)
     load, save, save_soon, build_ui, build_menu, build_notebook, select_tab, current_tab, on_tab_changed, build_tunnel_tab, on_tun_sub_changed, build_accounts_page, acc_ctrl_key, acc_store_widths, backup_export, backup_import, acc_apply_columns, acc_column_menu, acc_sort_by, acc_status, acc_row, acc_refresh, acc_paste
 255_app_backup.py  (11 KB)
@@ -108,6 +131,8 @@
     build_live_page, conn_fill_apps, conn_tick, conn_show, conn_close, clog_match, clog_append, clog_render, clog_tick, clog_clear, clog_copy, clog_save, acc_groups, build_subs_page, subs_refresh, sub_edit, sub_dialog, sub_delete, sub_update, acc_add_sub
 300_app_core_settings.py  (41 KB)
     core_settings_values, core_settings_apply, core_dialog, core_action, tunnel_ui_tick, build_ai_tab, ai_via_choices, ai_current, ai_load_form, ai_form, ai_write, ai_save, ai_select, ai_new, ai_delete, ai_remote, ai_hooks_apply, ai_hooks_toggle, ai_hook_fired, ai_on_trigger, ai_fill_hotkey, ai_fill_from_panel, ai_fill, ai_profile_dialog, ai_pick_region, ai_open_panel, ai_send, ai_record, ai_history_open, ai_private_toggle, ai_questions_dialog, ai_excluded_dialog, build_programs_tab
+301_app_ai_chat.py
+    NA1/NA2/NA4/NA5: چت تب AI — ai_chat_build (از build_ai_tab در 300)، ai_chat_profile/save/send/stop/new/copy/attach/detach/paste/models/google؛ تنظیمات در ai.json کلید tab_chat (کلید با DPAPI)
 305_app_snippets.py
     snip_build, snip_apply, snip_write, snip_toggle, snip_stop, snip_dialog
 310_app_views.py  (30 KB)
@@ -142,6 +167,8 @@
     (فراخوانی از tunnel_tick در 350؛ منوی Tools > Active account delay در 250؛ settings active_delay_min در 010)
 356_app_theme.py  (متدهای App، 10.2/10.3/10.4/10.11: theme_init, theme_mode, theme_rowheight, theme_apply, theme_tree_tags (idle/idle_z/idle_h), tip, row_retag, row_hover_set, row_hover, row_hover_leave, theme_set, theme_menu (Options > Appearance), theme_watch, theme_dwm, theme_dwm_all, theme_on_map (fade دیالوگ), 10.6: fx_level, row_flash, toast, toast_hide, fx_spin, fx_count)
     (فراخوانی: theme_init از build_ui در 250، theme_menu از build_menu، theme_tree_tags از 300، theme_set از ویزارد 349)
+356a_app_polish.py  (متدهای App، UI3-4/5/7 — بعد از 356)
+    ICON_LABELS، icon_hit/icon_paint/icon_images/icon_kind، button_icons (صدا از build_notebook 250 و theme_apply/theme_on_map 356)، menu_colors، tab_sweep (از on_tab_changed 250)
 357_app_tunnel_dash.py  (متدهای App، 10.7 — بعد از 356 در parts.txt)
     tdash_build, tdash_feed, tdash_gauge_to, tdash_account, tdash_flag, tdash_state, tdash_update, tdash_draw
     (tdash_build از build_tunnel_tab در 250؛ tdash_feed/tdash_update از tunnel_ui_tick در 300؛ کمکی‌های خالص در 157: SPARK_SAMPLES, gauge_fraction, nice_max, spark_points, fmt_speed, protocol_chip, delay_level, protected_state, PROTECT_COLORS)
@@ -188,4 +215,11 @@
     add_detect, start_menu_apps, add_submit, add_panel, add_installed_dialog
 373_app_simple_status.py  (N13/N14)
     route_toggle (VPN/Direct؛ vpn_prev در set_row_tunnel از 340), status_line_build (از build_programs_tab در 300), status_line_sync (از conn_apply در 362)
+374_app_quick_rules.py  (متدهای App — بعد از 373)
+    READY_RULES، quick_key/rules/pickable/state/set، quick_menu
+    RA1: account_rules_menu/account_rule_set (scope=account + accounts؛ دیالوگ در 280، منو در acc_context از 260، مسیر acct_route در 100)
+    (استفاده: routing_dialog در 280، fill_row_menu در 363، open_editor در 310؛ فقط Advanced)
+375_app_youtube_direct.py  (متدهای App — بعد از 374)
+    «دسترسی بدون اکانت» (MITM + Domain Fronting با Xray جدا): YT_WAYS، YT_SITES (سایت تازه = یک خط این‌جا)، yt_menu_fill، yt_config، yt_spki_hash، yt_make_cert، yt_probe، yt_browser، yt_sessions، youtube_direct(site)، yt_ask_channel (کانال عمومی تلگرام از مترجم گوگل = سایت tgview)، yt_spawn، yt_open، yt_kill، yt_stop
+    (منوی جدای No-account access در build_menu 250 (Simple و Advanced)؛ yt_stop در on_close 370؛ گواهی و پروفایل مرورگر در sm_data\ytfront، در بک‌آپ نیست)
 فاز 16: local_appdata/LOCAL_APPDATA (010)؛ lockdown_refresh_core/fw_recheck_moved/lockdown_summary/traffic_empty_text (370)؛ on_window_close/close_choice (240)؛ open_data_folder (359)

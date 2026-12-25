@@ -42,6 +42,9 @@ def dock_layout(count, mouse, base, max_scale, radius):
     return out
 
 
+MINI_ASK_SEC = 4.0                              # عمر پنجره‌ی «باز شود؟»
+
+
 class MiniTiles(tk.Canvas):
     """فقط کاشی‌های دیده‌شده رسم می‌شوند. ترتیب/فیلتر/انتخاب همان Treeview تب Programs است."""
 
@@ -107,7 +110,8 @@ class MiniTiles(tk.Canvas):
             frac = self.app.cooldown_fraction(it) if state in ("cooldown", "soon") else 0.0
             cdb = (int(round(frac * 40)), state == "soon") if frac > 0 else None     # Q2: نوار کول‌دان (باکت‌بندی تا رسم مدام نشه)
             running = state == "running"
-            sig = (x, y, str(img), iid in selected, running, cdb)
+            launching = self.app.is_launching(iid)     # UX4: خط‌چین زیر آیکون = در حال اجرا
+            sig = (x, y, str(img), iid in selected, running, cdb, launching)
             if self.sigs.get(iid) == sig:
                 continue
             tag = "c_" + iid
@@ -124,6 +128,9 @@ class MiniTiles(tk.Canvas):
             if running:                                # W7: خط زیر آیکون = در حال اجرا (مثل نوار وظیفه)
                 self.create_rectangle(x + self.tile // 4, y + self.tile - 5, x + self.tile - self.tile // 4,
                                       y + self.tile - 2, fill=self.theme["accent"], outline="", tags=tag)
+            elif launching:
+                self.create_line(x + 4, y + self.tile - 3, x + self.tile - 4, y + self.tile - 3,
+                                 fill=self.theme["accent"], width=3, dash=(4, 3), tags=tag)
             self.sigs[iid] = sig
         for iid in [i for i in self.sigs if i not in shown]:
             self.delete("c_" + iid)
@@ -275,15 +282,27 @@ class MiniTiles(tk.Canvas):
         win.attributes("-topmost", True)
         box = ttk.Frame(win, padding=10, relief="solid", borderwidth=1)
         box.pack()
-        ttk.Label(box, text=fa_text('Open "{0}"?').format(it["name"]), wraplength=300).pack(pady=(0, 8))
-        row = ttk.Frame(box)
-        row.pack()
+        # گوشه‌ی بالا: ضربدر با حلقه‌ای که تا بسته شدن خودکار پر می‌شود
+        pal = getattr(self.app, "_pal", None) or {}
+        fg, ring, track = pal.get("fg", "#222222"), "#e8b339", pal.get("border", "#888888")
+        d = max(24, int(self.winfo_fpixels("1i") / 96 * 26))
+        top = ttk.Frame(box)
+        top.pack(fill="x")
+        x_btn = tk.Canvas(top, width=d, height=d, highlightthickness=0, borderwidth=0, cursor="hand2",
+                          background=ttk.Style().lookup("TFrame", "background") or pal.get("bg", "#f0f0f0"))
+        x_btn.pack(side="right", anchor="n")
+        m, c, k = 3, d / 2, d * 0.16
+        x_btn.create_oval(m, m, d - m, d - m, outline=track, width=2)
+        arc = x_btn.create_arc(m, m, d - m, d - m, start=90, extent=0, style="arc", outline=ring, width=3)
+        for sx in (-1, 1):
+            x_btn.create_line(c - k * sx, c - k, c + k * sx, c + k, fill=fg, width=2)
+        x_btn.bind("<Button-1>", lambda ev: self.ask_close())
+        ttk.Label(top, text=fa_text('Open "{0}"?').format(it["name"]), wraplength=260).pack(side="left", padx=(0, 10))
 
         def yes():
             self.ask_close()
             self.app.activate(iid)
-        ttk.Button(row, text="Open", command=yes).pack(side="left", padx=4)
-        ttk.Button(row, text="No", command=self.ask_close).pack(side="left", padx=4)
+        ttk.Button(box, text="Open", command=yes).pack(pady=(8, 0))
         win.bind("<Escape>", lambda ev: self.ask_close())
         win.update_idletasks()
         w, h = win.winfo_reqwidth(), win.winfo_reqheight()      # رو به داخل صفحه
@@ -293,7 +312,18 @@ class MiniTiles(tk.Canvas):
         tx += {"left": d, "right": -d}.get(self.edge, 0)
         ty += {"top": d, "bottom": -d}.get(self.edge, 0)
         win.geometry(f"+{int(tx)}+{int(ty)}")
-        self.after(8000, lambda: getattr(self, "_ask_win", None) is win and self.ask_close())   # بی‌جواب = بسته می‌شود
+        start = time.monotonic()
+
+        def tick():                             # بی‌جواب = بسته می‌شود؛ حلقه زمان را نشان می‌دهد
+            if getattr(self, "_ask_win", None) is not win:
+                return
+            part = (time.monotonic() - start) / MINI_ASK_SEC
+            if part >= 1:
+                self.ask_close()
+                return
+            x_btn.itemconfigure(arc, extent=-359.9 * part)
+            self._ask_job = self.after(40, tick)
+        tick()
 
     def select(self, iid):
         self.app.tree.selection_set(iid)

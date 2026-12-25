@@ -10,9 +10,9 @@ ACCENTS = {"blue": ("#1a6fd1", "#5aa9ff"), "teal": ("#0f8a8a", "#3cc9c9"), "gree
 EFFECT_LEVELS = (("on", "On"), ("reduced", "Reduced"), ("off", "Off"))
 FONT_SCALES = (90, 100, 110, 125, 150)
 THEME_PALETTES = {
-    "light": {"bg": "#f3f4f7", "surface": "#ffffff", "surface2": "#e9ecf2", "fg": "#1c2130", "dim": "#667085",
+    "light": {"bg": "#f3f4f7", "surface": "#ffffff", "surface2": "#e9ecf2", "fg": "#1c2130", "dim": "#4f596b",
               "border": "#cfd5e0", "hover": "#dde3ee", "press": "#cdd5e4", "field": "#ffffff", "zebra": "#f7f9fc"},
-    "dark": {"bg": "#1b1e27", "surface": "#232733", "surface2": "#2d3242", "fg": "#e8ebf2", "dim": "#9aa3b5",
+    "dark": {"bg": "#1b1e27", "surface": "#232733", "surface2": "#2d3242", "fg": "#e8ebf2", "dim": "#adb5c6",
              "border": "#3a4155", "hover": "#38405a", "press": "#454e6a", "field": "#1f2330", "zebra": "#272b38"}}
 THEME_REMAP_KEYS = ("bg", "surface", "surface2", "fg", "dim", "field", "border", "hover", "press", "zebra")
 
@@ -140,9 +140,9 @@ def theme_style(style, pal, family, scale=100, rowheight=26):
     style.configure("TButton", background=surf2, foreground=fg, bordercolor=border, lightcolor=surf2, darkcolor=surf2,
                     padding=(10, 4), relief="flat", borderwidth=1, anchor="center")
     style.map("TButton", background=[("disabled", bg), ("pressed", pal["press"]), ("active", pal["hover"])],
-              lightcolor=[("pressed", pal["press"]), ("active", pal["hover"])],
-              darkcolor=[("pressed", pal["press"]), ("active", pal["hover"])],
-              bordercolor=[("focus", acc), ("active", acc)], foreground=[("disabled", dim)])
+              lightcolor=[("disabled", bg), ("pressed", pal["press"]), ("active", pal["hover"])],
+              darkcolor=[("disabled", bg), ("pressed", pal["press"]), ("active", pal["hover"])],
+              bordercolor=[("disabled", dim), ("focus", acc), ("active", acc)], foreground=[("disabled", dim)])   # دکمه‌ی خاموش هم کادر دارد
     style.configure("Accent.TButton", background=acc, foreground=pal["accent_fg"], bordercolor=acc, lightcolor=acc,
                     darkcolor=acc, padding=(12, 5), font=head)
     style.map("Accent.TButton", background=[("disabled", surf2), ("pressed", pal["accent_press"]), ("active", pal["accent_hover"])],
@@ -153,7 +153,8 @@ def theme_style(style, pal, family, scale=100, rowheight=26):
     style.map("Toolbutton", background=[("selected", pal["accent_soft"]), ("pressed", pal["press"]), ("active", pal["hover"])])
     style.configure("TMenubutton", background=surf2, foreground=fg, bordercolor=border, arrowcolor=fg, padding=(8, 4),
                     relief="flat")
-    style.map("TMenubutton", background=[("active", pal["hover"]), ("pressed", pal["press"])])
+    style.map("TMenubutton", background=[("disabled", bg), ("active", pal["hover"]), ("pressed", pal["press"])],
+              bordercolor=[("disabled", dim)], foreground=[("disabled", dim)])
     for name in ("TEntry", "TSpinbox", "TCombobox"):
         style.configure(name, fieldbackground=pal["field"], foreground=fg, bordercolor=border, lightcolor=pal["field"],
                         darkcolor=pal["field"], insertcolor=fg, padding=(4, 3), arrowcolor=fg)
@@ -190,6 +191,7 @@ def theme_style(style, pal, family, scale=100, rowheight=26):
     style.configure("Card.TFrame", background=surf, bordercolor=border, relief="solid", borderwidth=1)
     style.configure("Card.TLabel", background=surf, foreground=fg)
     style.configure("Dim.TLabel", background=bg, foreground=dim)
+    theme_round(style, pal)                 # UI1/UI2-1: کلید و تب گوشه‌گرد (157a)
     return style
 
 
@@ -202,9 +204,9 @@ def theme_tk_options(root, pal, family, scale=100):
             "*Listbox.background": pal["field"], "*Listbox.foreground": pal["fg"], "*Listbox.selectBackground": pal["sel_bg"],
             "*Listbox.selectForeground": pal["sel_fg"], "*Listbox.relief": "flat", "*Listbox.highlightThickness": 1,
             "*Listbox.highlightBackground": pal["border"], "*Listbox.highlightColor": pal["accent"],
-            "*Menu.background": pal["surface"], "*Menu.foreground": pal["fg"], "*Menu.activeBackground": pal["sel_bg"],
-            "*Menu.activeForeground": pal["sel_fg"], "*Menu.disabledForeground": pal["dim"], "*Menu.relief": "flat",
-            "*Menu.borderWidth": 1, "*Toplevel.background": pal["bg"], "*Frame.background": pal["bg"],
+            "*Menu.background": pal["surface"], "*Menu.foreground": pal["fg"], "*Menu.activeBackground": mix(pal["surface"], pal["accent"], 0.3),
+            "*Menu.activeForeground": pal["fg"], "*Menu.disabledForeground": pal["dim"], "*Menu.relief": "flat",
+            "*Menu.borderWidth": 1, "*Menu.selectColor": pal["fg"], "*Toplevel.background": pal["bg"], "*Frame.background": pal["bg"],
             "*Label.background": pal["bg"], "*Label.foreground": pal["fg"],
             "*TCombobox*Listbox.background": pal["field"], "*TCombobox*Listbox.foreground": pal["fg"],
             "*TCombobox*Listbox.selectBackground": pal["sel_bg"], "*TCombobox*Listbox.selectForeground": pal["sel_fg"]}
@@ -345,6 +347,13 @@ STATUS_HUES = {"running": "#2e9d57", "cooldown": "#d64545", "soon": "#d9a400", "
 STATUS_CHIPS = {"running": "\u25cf Running", "cooldown": "\u25cf Cooldown", "soon": "\u25d4 Ends < 2 min", "idle": "\u25cb Idle"}
 STATUS_PULSE = {"running": "\u25c9 Running"}                     # 10.6: پالس Running با عوض شدن نشانه روی همان تیک یک‌ثانیه‌ای (بدون تایمر اضافه)
 CD_BAR_CELLS = 6
+
+
+def level_colors(mode):
+    """UI3-1/UI3-2: رنگ متن خوب/متوسط/بد برای جدول‌ها و لاگ؛ در هر دو تم خوانا (معنی رنگ‌ها همان قبلی)."""
+    if mode == "dark":
+        return {"good": "#7ed6a0", "mid": "#e8c468", "bad": "#ff958c"}
+    return {"good": "#176b37", "mid": "#7d5400", "bad": "#a5241d"}
 
 
 def status_tints(pal):
@@ -490,6 +499,30 @@ def delay_level(ms):
     if d <= 0:
         return "none"
     return "good" if d < 500 else "mid" if d < 1500 else "bad"
+
+
+def gauge_points(box, f0, f1):
+    """نقطه‌های کمان گیج نیم‌دایره از سهم f0 تا f1 (0 = چپ، 1 = راست) برای create_line؛ هیچ‌وقت پایین‌تر از قطر نمی‌رود.
+    create_arc در ویندوز کمان خیلی کوتاه را گاهی دایره‌ی کامل می‌کشد. کمان کوتاه‌تر از 1 پیکسل = []."""
+    import math
+    x0, y0, x1, y1 = box
+    cx, cy, rx, ry = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2
+    f0, f1 = max(0.0, min(1.0, f0)), max(0.0, min(1.0, f1))
+    if (f1 - f0) * math.pi * rx < 1:
+        return []
+    n = max(2, int((f1 - f0) * 48) + 1)
+    out = []
+    for i in range(n + 1):
+        a = math.pi * (1 - (f0 + (f1 - f0) * i / n))
+        out += [round(cx + rx * math.cos(a), 2), round(cy - ry * math.sin(a), 2)]
+    return out
+
+
+def smooth_speed(old, new, alpha=0.35):
+    """میانگین نرم سرعت (B/s) تا عدد و گیج یک‌باره نپرند؛ مقدار منفی = 0 و ته‌مانده‌ی ناچیز صفر می‌شود."""
+    old, new = max(0.0, _num(old)), max(0.0, _num(new))
+    v = old + (new - old) * alpha
+    return 0.0 if v < 100 else v
 
 
 def fmt_speed(bps):

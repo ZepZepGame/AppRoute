@@ -3,7 +3,7 @@ def build_singbox_config(data, mode="live", session=None, apps=None, opts=None):
     data = TunnelStore.data؛ mode = 'live' (TUN + قانون برنامه‌ها) | 'test' (فقط mixed + clash، همه‌ی اکانت‌ها، بدون TUN/Admin)؛
     session = {clash_port, mixed_port, secret}؛ apps = [{id, account (id یا 'manual'), paths, dirs, regex, local_direct,
     direct_extra, offline}]؛ opts = {log_level, tun_stack, tun_mtu, tun_strict_route, tun_ipv6, cfg_dir, manual_proxy,
-    mixed_account}.
+    mixed_account, rule_apps {id آیتم: {paths, dirs, regex, inbound_only}} برای قانون‌های scope=apps}.
     -> (cfg, info)  info = {warnings, tags {acct_id: tag}, skipped {acct_id: علت}, rulesets {tag: محتوای فایل}}"""
     opts = dict(opts or {})
     apps = list(apps or [])
@@ -25,6 +25,33 @@ def build_singbox_config(data, mode="live", session=None, apps=None, opts=None):
     xlinks, xhosts = [], []
     all_ref = (opts.get("tunnel_all_ref") or "") if live else ""      # P5: Tunnel entire system (اکانت/گروه/manual)
 
+    # قانون‌های دلخواه فعال (اندیس در لیست، قانون، مچر)؛ scope = tunneled | apps | all
+    known_rs = {rs.get("tag") for rs in routing.get("rule_sets") or [] if rs.get("tag") and rs.get("url")}
+    custom, undefined_rs = [], 0
+    # قانون‌های «تونل کل سیستم» (sys_rules) فقط وقتی روشن است اضافه می‌شوند
+    for i, r in enumerate(list(routing.get("rules") or []) + (list(routing.get("sys_rules") or []) if all_ref else [])):
+        m = _custom_rule_matcher(r)
+        if not m:
+            continue
+        if any(t not in known_rs for t in m.get("rule_set", [])):
+            undefined_rs += 1
+            continue
+        custom.append((i, r, m))
+    wide = [c for c in custom if live and c[1].get("scope") in ("apps", "all")]
+    # proxy برای ترافیک تونل‌نشده: اکانت System tunnel و اگر خاموش است اکانت پیش‌فرض
+    fallback_ref = (all_ref or data.get("default_account") or "") if any(
+        r.get("action", "proxy") == "proxy" for _i, r, _m in wide) else ""
+
+    acct_rules = [(r, m) for _i, r, m in custom if live and r.get("scope") == "account" and r.get("accounts")]
+
+    def acct_hit(r, ref):
+        """RA1: آیا ref (اکانت، یا گروهی که یکی از این اکانت‌ها عضو آن است) مشمول قانون است؟"""
+        ids = set(r["accounts"])
+        if ref in ids:
+            return True
+        g = find_group(data, ref) if str(ref or "").startswith(GROUP_PREFIX) else None
+        return bool(g) and any(a["id"] in ids for a in group_members(data, g))
+
     # --- کدوم اکانت‌ها لازمه ---
     if live:
         need = []
@@ -37,6 +64,8 @@ def build_singbox_config(data, mode="live", session=None, apps=None, opts=None):
             need.append(mixed_acc)
         if all_ref and all_ref != "manual" and all_ref not in need:
             need.append(all_ref)
+        if fallback_ref and fallback_ref != "manual" and fallback_ref not in need:
+            need.append(fallback_ref)
         for ap in opts.get("idle_apps") or []:        # U18: اکانت آیتم‌های لیست‌شده‌ی غیر Running هم همیشه outbound دارن (بدون ری‌استارت)
             ref = ap.get("account")
             if ref and ref not in ("manual", "off") and ref not in need:
@@ -52,17 +81,25 @@ def build_singbox_config(data, mode="live", session=None, apps=None, opts=None):
     need = [r for r in need if r not in auto_refs]
     for ref in auto_refs:                                  # اعضای گروه‌ها هم outbound لازم دارن
         g = find_group(data, ref)
-        for a in (group_members(data, g) if g else []):
-            if a["id"] not in need:
-                need.append(a["id"])
+        for aid in (group_pool(data, g) if g else []):
+            if aid not in need:
+                need.append(aid)
     for aid in need:
         a = by_id.get(aid)
         if a is None:
             skipped[aid] = fa_text('Account not found')
             continue
         try:
-            if resolve_core(a, bool(xray_exe)) == "xray":
-                o, xo = xray_link(session, a)
+            b = core_pref_apply(a, (data.get("settings") or {}).get("core_pref"), bool(xray_exe))
+            use_xray = resolve_core(b, bool(xray_exe)) == "xray"
+            if use_xray:
+                try:
+                    o, xo = xray_link(session, b)
+                except UnsupportedAccount:
+                    if b is a:
+                        raise
+                    use_xray = False               # انتخاب کلی نشد: همان هسته‌ی خودکار
+            if use_xray:
                 kind = "outbound"
                 xlinks.append((o, xo))
                 xhosts.append(a["address"])
@@ -75,7 +112,7 @@ def build_singbox_config(data, mode="live", session=None, apps=None, opts=None):
         tags[aid] = o["tag"]
     for ref in auto_refs:
         g = find_group(data, ref)
-        members = [tags[i] for i in (group_pool(data, g) if group_mode(g) == "failover" else [a["id"] for a in group_members(data, g)])
+        members = [tags[i] for i in group_pool(data, g)
                    if i in tags] if g else []
         if not members:
             skipped[ref] = fa_text('Auto group not found or has no usable member')
@@ -202,6 +239,22 @@ def build_singbox_config(data, mode="live", session=None, apps=None, opts=None):
         dns_rules.append({"rule_set": [f"apps-{key}", f"apps-{key}-nl"], "server": f"dns-{key}"})
     for tag, content in extras:
         add_rs(tag, content)
+    # دامنه‌ی قانون‌های proxy «کل سیستم/انتخابی» از تونل resolve شود (DNS مخابرات آدرس جعلی می‌دهد)
+    rules_tag = tags.get(fallback_ref) if fallback_ref else None
+    named = [m for _i, r, m in wide if r.get("action", "proxy") == "proxy"
+             and set(m) & {"domain", "domain_suffix", "domain_keyword", "domain_regex"}]
+    if rules_tag and named:
+        remote_rules = routing["dns_remote"]
+        if remote_rules == "https://1.1.1.1/dns-query":
+            remote_rules = "https://8.8.8.8/dns-query"
+        dns_servers.append(dns_server_from_url(remote_rules, "dns-rules", detour=rules_tag))
+        dns_rules += [dict(m, server="dns-rules") for m in named]
+    rule_apps = opts.get("rule_apps") or {}
+    for i, r, _m in wide:        # scope=apps: rule-set جدا برای هر قانون (خالی = NEVER، یعنی قانون غیرفعال)
+        if r.get("scope") == "apps":
+            pats = {p for iid in r.get("apps") or [] if not (rule_apps.get(iid) or {}).get("inbound_only")
+                    for p in app_patterns(rule_apps.get(iid) or {})}
+            add_rs(f"rule-{i}", _ruleset_obj(sorted(pats)))
     for rs in routing.get("rule_sets") or []:          # rule-setهای دلخواه (فقط وقتی کاربر تایید کرده و توی تنظیمات هست)
         if rs.get("tag") and rs.get("url"):
             rule_sets.append({"type": "remote", "tag": rs["tag"], "format": rs.get("format", "binary"), "url": rs["url"],
@@ -222,12 +275,48 @@ def build_singbox_config(data, mode="live", session=None, apps=None, opts=None):
         dns["strategy"] = "ipv4_only"
 
     # --- route ---
+    fb_tag = tags.get(fallback_ref) if fallback_ref else None
+    udp_off = opts.get("tun_udp") is False
+
+    def rule_target(act, tag):
+        if act == "block" or (act != "direct" and not tag):
+            return {"action": "reject"}
+        return {"outbound": "direct" if act == "direct" else tag}
+
+    def rule_and(conds, **target):
+        if len(conds) == 1:
+            return dict(conds[0], **target)
+        return {"type": "logical", "mode": "and", "rules": [dict(c) for c in conds], **target}
+    if undefined_rs:
+        warnings.append(fa_text('A routing rule points to an undefined rule_set and was skipped'))
+    if fallback_ref and not fb_tag:
+        warnings.append(fa_text('A proxy rule has no usable account; the traffic it matches is blocked'))
     rules = [{"action": "sniff"}, {"protocol": "dns", "action": "hijack-dns"},
              {"inbound": ["mixed-in"], "outbound": "proxy-select"}]
+    for r, m in acct_rules:                       # RA1: پورت پروکسی که به این اکانت وصل است
+        if acct_hit(r, opts.get("mixed_account")):
+            rules.insert(2, {"type": "logical", "mode": "and", "rules": [{"inbound": ["mixed-in"]}, dict(m)],
+                             **({"action": "reject"} if r.get("action") == "block" else {"outbound": "direct"})})
     inst = sorted([x for x in (opts.get("inst_apps") or []) if live and x.get("port") and x.get("account")],
                   key=lambda x: str(x["id"]))
     for x in inst:      # U19: هر پورت اختصاصی دقیقا به اکانت خودش (اگر قابل استفاده نباشد reject، نه direct)
         t = tags.get(x["account"])
+        if t:       # پورت اختصاصی: قانون‌های «کل سیستم» و «برنامه‌های انتخابی» قبل از مسیر خود پورت
+            for r, m in acct_rules:               # RA1: قانون اکانت مقدم است
+                if acct_hit(r, x["account"]):
+                    act = r.get("action")
+                    conds = [{"inbound": [f"inst-{x['id']}"]}, m]
+                    if udp_off and act == "direct":
+                        conds.append({"network": "udp", "invert": True})
+                    rules.append(rule_and(conds, **rule_target(act, t)))
+            for _i, r, m in wide:
+                if r.get("scope") == "apps" and x["id"] not in (r.get("apps") or []):
+                    continue
+                act = r.get("action", "proxy")
+                conds = [{"inbound": [f"inst-{x['id']}"]}, m]
+                if udp_off and act == "direct":
+                    conds.append({"network": "udp", "invert": True})
+                rules.append(rule_and(conds, **rule_target(act, t)))
         rules.append({"inbound": [f"inst-{x['id']}"], **({"outbound": t} if t else {"action": "reject"})})
         if not t:
             warnings.append(fa_text('Profile {0}: the account cannot be used; its internet stays blocked').format(x['id']))
@@ -241,28 +330,58 @@ def build_singbox_config(data, mode="live", session=None, apps=None, opts=None):
         def strict_rule(name, **action):
             return {"type": "logical", "mode": "and", "rules": [{"rule_set": [name]}] + public, **action}
         rules.append(strict_rule("apps-locked", action="reject"))
-        if all_ref and free_pats:
-            rules.append({"rule_set": ["apps-free"], "outbound": "direct"})               # P5: Free = direct صریح
+        # با قانون «کل سیستم/انتخابی»، مسیر Free بعد از قانون‌ها می‌آید تا قانون‌ها برنامه‌های Free را هم بگیرند
+        free_rule = {"rule_set": ["apps-free"], "outbound": "direct"} if all_ref and free_pats else None
+        if free_rule and not wide:
+            rules.append(dict(free_rule))                                                 # P5: Free = direct صریح
+        def acct_route(act):      # RA1: فقط ترافیکی که واقعا از این اکانت‌ها رد می‌شود
+            for r, m in acct_rules:
+                if r.get("action") != act:
+                    continue
+                mine = [k for k, _t in used if acct_hit(r, k)]
+                conds = [dict(m)] + public
+                if all_ref and acct_hit(r, all_ref):      # کل سیستم روی این اکانت: همه به‌جز بقیه‌ی اکانت‌ها و Free
+                    skip = [n for k, _t in used if k not in mine for n in (f"apps-{k}", f"apps-{k}-nl")]
+                    skip += ["apps-free"] if free_pats else []
+                elif mine:
+                    conds.append({"rule_set": [n for k in mine for n in (f"apps-{k}", f"apps-{k}-nl")]})
+                    skip = []
+                else:
+                    continue
+                skip += [t for t, _c in extras]
+                if skip:
+                    conds.append({"rule_set": skip, "invert": True})
+                if udp_off and act == "direct":
+                    conds.append({"network": "udp", "invert": True})
+                rules.append(rule_and(conds, **rule_target(act, None)))
+        acct_route("block")             # بستن قبل از «فقط تونل» امن است (هرگز direct نمی‌شود)
         for key, tag in used:       # 9A.1: قبل از همه‌ی استثناها و قانون‌های direct
             if opts.get("tun_udp") is False:
                 rules.append({"network": "udp", "rule_set": [f"apps-{key}-st"], "action": "reject"})
             rules.append(strict_rule(f"apps-{key}-st", outbound=tag))
         for tag, _c in extras:                                                           # استثناهای هر برنامه -> direct
             rules.append({"rule_set": [tag], "outbound": "direct"})
-        known_rs = {rs.get("tag") for rs in routing.get("rule_sets") or [] if rs.get("tag") and rs.get("url")}
-        for r in routing.get("rules") or []:                                             # قانون‌های دلخواه روی ترافیک برنامه‌های تونل‌شده (به ترتیب لیست)
-            m = _custom_rule_matcher(r)
-            act = r.get("action", "proxy")
-            if not m or not used:
+        acct_route("direct")            # RA1: بعد از «فقط تونل»، تا آن را دور نزند
+        for i, r, m in custom:          # قانون‌های دلخواه به ترتیب لیست (اولین قانونِ جور برنده است)
+            act, scope = r.get("action", "proxy"), r.get("scope") or "tunneled"
+            if scope == "account":              # RA1: بالاتر اعمال شده
                 continue
-            if any(t not in known_rs for t in m.get("rule_set", [])):
-                warnings.append(fa_text('A routing rule points to an undefined rule_set and was skipped'))
+            if scope == "tunneled":
+                for key, tag in used:                     # (برنامه‌های این اکانت) AND (شرط قانون)
+                    rules.append({"type": "logical", "mode": "and",
+                                  "rules": [{"rule_set": [f"apps-{key}", f"apps-{key}-nl"]}, dict(m)], **rule_target(act, tag)})
                 continue
-            for key, tag in used:                     # (برنامه‌های این اکانت) AND (شرط قانون)
-                target = ({"action": "reject"} if act == "block" else
-                          {"outbound": "direct" if act == "direct" else tag})
-                rules.append({"type": "logical", "mode": "and",
-                              "rules": [{"rule_set": [f"apps-{key}", f"apps-{key}-nl"]}, dict(m)], **target})
+            conds = ([{"rule_set": [f"rule-{i}"]}] if scope == "apps" else []) + [m]
+            if udp_off and act != "block":                # UDP برنامه‌های تونل‌شده با این قانون‌ها دور زده نشود
+                conds += [{"type": "logical", "mode": "and", "invert": True,
+                           "rules": [{"network": "udp"}, {"rule_set": [f"apps-{key}", f"apps-{key}-nl"]}]}
+                          for key, _tag in used]
+            if act == "proxy":                            # برنامه‌ی تونل‌شده = اکانت خودش
+                for key, tag in used:
+                    rules.append(rule_and(conds + [{"rule_set": [f"apps-{key}", f"apps-{key}-nl"]}], outbound=tag))
+            rules.append(rule_and(conds, **rule_target(act, fb_tag)))
+        if free_rule and wide:
+            rules.append(dict(free_rule))
         if opts.get("tun_udp") is False:                                                 # UDP/QUIC closed, never direct (no real-IP leak)
             for key, _tag in used:
                 rules.append({"network": "udp", "rule_set": [f"apps-{key}-nl"], "action": "reject"})

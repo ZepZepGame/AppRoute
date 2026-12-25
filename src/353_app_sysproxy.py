@@ -118,7 +118,7 @@
         self.after(2000, self.sysproxy_watch)
 
     def sysproxy_selected(self):
-        label = self.v_sysproxy.get()
+        label = ui_canon(self.v_sysproxy.get())                  # UI3-9
         mode = SYSPROXY_MODES[SYSPROXY_LABELS.index(label)] if label in SYSPROXY_LABELS else "off"
         if mode != "off":
             if not IS_WIN or not self.admin or self.engine() != "builtin":
