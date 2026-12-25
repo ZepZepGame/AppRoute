@@ -195,8 +195,15 @@
 
         note = ttk.Label(frm, foreground="#a60", wraplength=480, justify="right")
         note.grid(row=9, column=0, columnspan=3, sticky="w", pady=(8, 0))
-        bb = ttk.Frame(frm)
-        bb.grid(row=8, column=0, columnspan=3, sticky="e", pady=(12, 0))
+        foot = ttk.Frame(dlg, padding=(12, 0, 12, 12))            # U3: دکمه‌ها ثابت پایین
+        foot.pack(side="bottom", fill="x", before=frm)
+        bb = ttk.Frame(foot)
+        bb.pack(side="right")
+        if not it:                                                # U5: «افزودن پیشرفته» داخل افزودن شورتکات
+            def custom():
+                dlg.destroy()
+                self.add_item()
+            ttk.Button(foot, text="Custom command...", command=custom).pack(side="left")
         ttk.Button(bb, text="Test run", command=test_run).pack(side="left", padx=4)
         ttk.Button(bb, text="Save" if it else "Create", command=ok).pack(side="left", padx=4)
         ttk.Button(bb, text="Cancel", command=dlg.destroy).pack(side="left")
@@ -260,6 +267,13 @@ foreach($p in $env:SM_LNKS.Split('|')){
                 self.log(f"lnk not resolved: {it.get('name')!r} target={target!r}; "
                          f"matching by name {lnk_exe_name(todo[it['id']])!r}")
 
+    def is_self_item(self, it):
+        """آیتمی که خود همین مدیر را اجرا می‌کند (میان‌بر برنامه داخل خودش)."""
+        text = f"{it.get('target', '')} {it.get('process', '')}".lower()
+        if "shortcut_manager.py" in text or "approute.exe" in text:
+            return True
+        return bool(getattr(sys, "frozen", False)) and sys.executable.lower() in text
+
     def add_paths(self, paths):
         paths = [p for p in paths if os.path.isfile(p)]
         if not paths:
@@ -284,7 +298,15 @@ foreach($p in $env:SM_LNKS.Split('|')){
                 last = self.new_item(p, os.path.dirname(p), name)
             else:
                 last = self.new_item(p, os.path.dirname(p), name)
+        mine = [i for i in self.items[before:] if self.is_self_item(i)]   # خود برنامه به لیست خودش اضافه نمی‌شود
+        if mine:
+            for i in mine:
+                self.items.remove(i)
+            if last in mine:
+                last = None
+            messagebox.showinfo("Import", fa_text("AppRoute itself cannot be added to its own list."), parent=self)
         self.ask_route(self.items[before:])
+        self.ask_cooldown(self.items[before:])
         self.save()
         self.refresh_tree(select=last["id"] if last else None)
         if bad:
@@ -293,10 +315,19 @@ foreach($p in $env:SM_LNKS.Split('|')){
                 fa_text('No Target was found for these files; the .lnk itself was added:\n') + "\n".join(bad) +
                 fa_text("\n\nFor exact detection and Kill, put the program's exe name in the Process field."))
 
+    def ask_cooldown(self, new):
+        """بعد از افزودن بپرس برنامه کول‌داون می‌خواهد یا نه (تنظیم ask_cooldown_add خاموش = پیش‌فرض، بدون سؤال)."""
+        if not new or not self.settings.get("ask_cooldown_add", True):
+            return
+        who = f"«{new[0]['name']}»" if len(new) == 1 else fa_text('{0} new programs').format(len(new))
+        if not messagebox.askyesno("Cooldown", fa_text('Should {0} have a cooldown after closing?\n\nYes = {1} hours (can be changed in Edit)\nNo = no cooldown').format(who, "%g" % COOLDOWN_HOURS), parent=self):
+            for it in new:
+                it["no_cooldown"] = True
+
     def ask_route(self, new):
         """B2: بعد از افزودن ساده بپرس برنامه از تونل رد شود یا آزاد باشد (یک بار برای همه‌ی انتخاب‌شده‌ها).
         بدون هیچ اکانت تونل سؤالی نیست (برنامه آزاد است)."""
-        if not new or not self.tstore.data.get("accounts"):
+        if not new or not self.tstore.data.get("accounts") or not self.settings.get("ask_tunnel_add", True):
             return
         who = f"«{new[0]['name']}»" if len(new) == 1 else fa_text('{0} new programs').format(len(new))
         if messagebox.askyesno("Tunnel", fa_text('Send {0} through the tunnel?\n\nYes = through tunnel\nNo = free (no tunnel)').format(who), parent=self):
@@ -659,7 +690,8 @@ foreach($p in $env:SM_LNKS.Split('|')){
         try:
             icon = img_asset(self, "app32")                     # B6 (198)
             self.app_icon = icon
-            self.iconphoto(True, img_asset(self, "app48"), icon, img_asset(self, "app16"))
+            self.iconphoto(True, *[img_asset(self, n) for n in ("app256", "app64", "app48") if n in IMG_DATA],
+                           icon, img_asset(self, "app16"))
             if "--minimized" in sys.argv:
                 return None
             splash = tk.Toplevel(self)
@@ -676,11 +708,17 @@ foreach($p in $env:SM_LNKS.Split('|')){
 
     def show_about(self):
         messagebox.showinfo(
-            "About", fa_text('AppRoute {0}\n\nProgram manager, tunnel and AI assistant.\n\nTunnel engine: sing-box (SagerNet), GPL-3.0-or-later\nhttps://github.com/SagerNet/sing-box\n\nMap data: Natural Earth (public domain), world-atlas\nFlags: flag-icons (MIT)\nOptional: cryptography (backup encryption)\n\nData stays next to the program in the sm_data folder; nothing is sent without your permission.').format(APP_VERSION),
+            "About", fa_text('AppRoute {0}\n\nProgram manager, tunnel and AI assistant.\n\nTunnel engine: sing-box (SagerNet), GPL-3.0-or-later\nhttps://github.com/SagerNet/sing-box\n\nMap data: Natural Earth (public domain), world-atlas\nFlags: flag-icons (MIT)\nOptional: cryptography (backup encryption)\n\nData stays next to the program in the sm_data folder; nothing is sent without your permission.').format(APP_VERSION) + "\n\nXray-core (XTLS), MPL-2.0\nhttps://github.com/XTLS/Xray-core",
             parent=self)
 
     CHANGES_TEXT = (
         "What's new\n"
+        "\n"
+        "Version 2.2\n"
+        "• Added: Xray core next to sing-box (XHTTP, mKCP, VLESS encryption, Reality), with a core choice per account: Auto / sing-box / Xray. sing-box updated to 1.14.11.\n"
+        "• Failed tests show the reason; accounts in menus are ordered by test result and grouped by subscription.\n"
+        "• Simpler Add / Edit window, rename by clicking the name, scrolling in tall dialogs.\n"
+        "• Mini bar: speed graph, connection indicator, system proxy button. Route summary in the Traffic tab. New icons.\n"
         "\n"
         "Version 2.1\n"
         "• Fixed: Google / Gmail accounts looked signed out when Chrome (or another Chromium browser) was started from the app. Browsers now start with normal user rights.\n"
@@ -759,6 +797,8 @@ foreach($p in $env:SM_LNKS.Split('|')){
             fa_text('• "This app\'s IP" in the right-click menu shows where the program exits from.'),
             fa_text('• "Lockdown" blocks tunneled programs\' internet while the tunnel is down.'),
             fa_text('• "Restore internet" always opens this lock.'),
+            fa_text('• Two tunnel cores work together; the right one is chosen automatically for each account.'),
+            fa_text('• If a test says a second core is needed, install it from the Tunnel tab, Core section.'),
             "",
             fa_text('Mini mode and Simple mode'),
             fa_text('• Mini mode is a small bar at the screen edge, opened from the View menu.'),
@@ -771,17 +811,17 @@ foreach($p in $env:SM_LNKS.Split('|')){
             fa_text('• Language, theme, app lock, hotkeys and backup are there too.'),
             fa_text('• The AI assistant is in the last tab.'),
             "",
-            "گرفتن متن و پرسیدن از هوش مصنوعی",
-            "• در هر برنامه‌ای، متن را انتخاب کنید یا موس را روی آن ببرید و میان‌بر را بزنید.",
-            "• برنامه متن را می‌گیرد و همراه سؤال برای سرویس هوش مصنوعی می‌فرستد. پاسخ در یک پنل کوچک نشان داده می‌شود.",
-            "• اگر زیر موس تصویر باشد، عکس آن فرستاده می‌شود.",
-            "• میان‌برهای موس باید روشن باشند. گزینه‌ی آن در تب دستیار است.",
-            "• در تنظیمات، بخش هوش مصنوعی، سرویس، سؤال‌های آماده و میان‌بر هر سؤال را تغییر دهید.",
-            "• تاریخچه پاسخ‌های قبلی را نگه می‌دارد. با «حالت خصوصی» چیزی ذخیره نمی‌شود.",
-            "• در فهرست برنامه‌های مستثنا، میان‌برها کار نمی‌کنند.",
-            "• متن یا عکس به بیرون از کامپیوتر فرستاده می‌شود. رمز و اطلاعات محرمانه را انتخاب نکنید.",
-            "باز کردن فهرست سؤال‌ها:", "Alt + Left click",
-            "توضیح روان متن:", "Ctrl + Right click",
+            fa_text('Capturing text and asking the AI'),
+            fa_text('• In any program, select text or point at it with the mouse, then use the shortcut.'),
+            fa_text('• The program takes the text and sends it with your question to the AI service. The answer appears in a small panel.'),
+            fa_text('• If there is a picture under the mouse, the picture is sent.'),
+            fa_text('• Mouse shortcuts must be turned on. The option is in the assistant tab.'),
+            fa_text('• In Settings, under AI, you can change the service, the ready questions and the shortcut of each question.'),
+            fa_text('• History keeps earlier answers. In private mode nothing is saved.'),
+            fa_text('• Shortcuts do not work in programs on the excluded list.'),
+            fa_text('• The text or picture is sent outside your computer. Do not select passwords or confidential information.'),
+            fa_text('Open the question list:'), "Alt + Left click",
+            fa_text('Plain explanation of the text:'), "Ctrl + Right click",
             "",
             fa_text('Hotkeys'),
             fa_text('Edit program:'), "F2",

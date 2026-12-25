@@ -287,6 +287,66 @@
             return True
         return self.lockdown_turn_off()
 
+    def exit_running_dialog(self, running):
+        """تأیید خروج با فهرست برنامه‌های باز (آیکون، نام، اتصال). -> True = بستن همه، False = باز بمانند، None = انصراف."""
+        if getattr(self, "_exit_dlg", False):
+            return None
+        self._exit_dlg = True
+        try:
+            dlg = tk.Toplevel(self)
+            dlg.title("Exit")
+            dlg.resizable(False, False)
+            ans = [None]
+
+            def pick(value):
+                ans[0] = value
+                dlg.destroy()
+            core_on = self.core.running()
+            on_tunnel = {it["id"] for it in running if core_on and it["id"] in self.tunnel_live}
+            ttk.Label(dlg, wraplength=440, text=fa_text('Some programs are still running ({0} on the tunnel).').format(len(on_tunnel))).pack(padx=16, pady=(14, 8))
+            box = ttk.Frame(dlg)
+            box.pack(fill="x", padx=16)
+            tv = ttk.Treeview(box, columns=("route",), height=min(len(running), 8), selectmode="none")
+            tv.heading("#0", text="Program", anchor="w")
+            tv.heading("route", text="Connection", anchor="w")
+            tv.column("#0", width=230)
+            tv.column("route", width=210)
+            tv._imgs = []                                          # نگه داشتن مرجع تصویرها
+            for it in sorted(running, key=lambda i: i["id"] not in on_tunnel):
+                size, name = 18, str(it.get("name") or "?")
+                data = (self.icons.get(it.get("icon"), it.get("target"), size)
+                        or self.icons.stand_in(it.get("icon"), it.get("target"), size) or fallback_bgra(size, name))
+                img = tk.PhotoImage(master=dlg, data=base64.b64encode(rgba_png(size, size, data)))
+                tv._imgs.append(img)
+                route = (fa_text('Tunnel: {0}').format(self.tunnel_label(it) or "VPN") if it["id"] in on_tunnel
+                         else fa_text('Not on the tunnel'))
+                tv.insert("", "end", text=" " + name, image=img, values=(route,))
+            tv.pack(side="left", fill="x", expand=True)
+            if len(running) > 8:
+                sb = ttk.Scrollbar(box, orient="vertical", command=tv.yview)
+                tv.configure(yscrollcommand=sb.set)
+                sb.pack(side="right", fill="y")
+            ttk.Label(dlg, style="Dim.TLabel", wraplength=440, justify="left",
+                      text=fa_text('Close all: the programs are closed (timers start).\nLeave open: only the manager closes; tunneled programs then connect directly, and "tunnel only" ones stay without internet.')).pack(padx=16, pady=(8, 0))
+            row = ttk.Frame(dlg)
+            row.pack(padx=16, pady=12)
+            ttk.Button(row, text="Close all programs", command=lambda: pick(True)).pack(side="left", padx=4)
+            ttk.Button(row, text="Leave them open", command=lambda: pick(False)).pack(side="left", padx=4)
+            cancel = ttk.Button(row, text="Cancel", command=dlg.destroy)
+            cancel.pack(side="left", padx=4)
+            dlg.bind("<Escape>", lambda e: dlg.destroy())
+            if self.winfo_viewable():
+                dlg.transient(self)
+                self._center(dlg)
+            else:                                                  # خروج از Mini: پنجره‌ی اصلی مخفی است
+                dlg.update_idletasks()
+                dlg.geometry(f"+{(dlg.winfo_screenwidth() - dlg.winfo_reqwidth()) // 2}+{(dlg.winfo_screenheight() - dlg.winfo_reqheight()) // 3}")
+            dlg.attributes("-topmost", True)
+            self._modal(dlg, cancel)
+            return ans[0]
+        finally:
+            self._exit_dlg = False
+
     def on_close(self):
         if not self.lockdown_on_exit():
             return
@@ -294,8 +354,7 @@
         self.update_rows()
         running = [i for i in self.items if self.states.get(i["id"]) == "running"]
         if running:
-            ans = messagebox.askyesnocancel(
-                fa_text('Exit'), fa_text('Some programs are still running.\nYes = kill all (timers start)\nNo = leave them and only close the manager\n(tunneled programs connect directly after the manager closes; "tunnel only" ones stay without internet)'))
+            ans = self.exit_running_dialog(running)
             if ans is None:
                 return
             if ans:

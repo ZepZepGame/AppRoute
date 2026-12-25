@@ -19,6 +19,10 @@ def build_singbox_config(data, mode="live", session=None, apps=None, opts=None):
     warnings, skipped, tags = [], {}, {}
     outbounds, endpoints = [], []
     mp = opts.get("manual_proxy")
+    xray_exe = opts.get("xray_exe")                    # فاز XR: "" = نصب نیست
+    if xray_exe is None:
+        xray_exe = xray_exe_path() if os.path.isfile(xray_exe_path()) else ""
+    xlinks, xhosts = [], []
     all_ref = (opts.get("tunnel_all_ref") or "") if live else ""      # P5: Tunnel entire system (اکانت/گروه/manual)
 
     # --- کدوم اکانت‌ها لازمه ---
@@ -57,7 +61,13 @@ def build_singbox_config(data, mode="live", session=None, apps=None, opts=None):
             skipped[aid] = fa_text('Account not found')
             continue
         try:
-            o, kind = account_to_outbound(a)
+            if resolve_core(a, bool(xray_exe)) == "xray":
+                o, xo = xray_link(session, a)
+                kind = "outbound"
+                xlinks.append((o, xo))
+                xhosts.append(a["address"])
+            else:
+                o, kind = account_to_outbound(a)
         except UnsupportedAccount as e:
             skipped[aid] = str(e)
             continue
@@ -119,6 +129,16 @@ def build_singbox_config(data, mode="live", session=None, apps=None, opts=None):
     dns_rules = [{"domain_suffix": LOCAL_DNS_SUFFIXES, "server": "dns-local"}]
     if live:                                                       # X3: «آزادِ قطعی» — DNS خودش هم محلی (بدون تونل)
         dns_rules.append({"rule_set": ["apps-always-free"], "server": "dns-local"})
+    if live and xray_exe:                      # فاز XR: DNS خود Xray و دامنه‌ی سرورهایش محلی (وگرنه بن‌بست)
+        dns_rules.insert(0, {"process_path_regex": [exe_to_regex(xray_exe)], "server": "dns-local"})
+        names = []
+        for h in xhosts:
+            try:
+                ipaddress.ip_address(h)
+            except ValueError:
+                names.append(h.lower())
+        if names:
+            dns_rules.insert(1, {"domain": sorted(set(names)), "server": "dns-local"})
     rulesets = {}            # tag -> محتوای rule-set
     used = []                # اکانت‌های (tag) که برنامه دارن
     groups = {}              # key (acct id یا 'manual') -> {"on": [...], "nl": [...]} الگوهای regex
@@ -212,6 +232,8 @@ def build_singbox_config(data, mode="live", session=None, apps=None, opts=None):
         if not t:
             warnings.append(fa_text('Profile {0}: the account cannot be used; its internet stays blocked').format(x['id']))
     if live:
+        if xray_exe:          # فاز XR: جلوگیری از حلقه؛ قبل از Block/قفل/Tunnel entire system
+            rules.insert(2, {"process_path_regex": [exe_to_regex(xray_exe)], "outbound": "direct"})
         rules.append({"rule_set": ["apps-always-free"], "outbound": "direct"})           # X3: اول از همه؛ روی Block/قفل/گروه/dir-cover/Tunnel-all غلبه می‌کند
         rules.append({"rule_set": ["apps-block"], "action": "reject"})                    # Offline mode (9C.8)
         public = [{"ip_is_private": True, "invert": True}, {"domain_suffix": LOCAL_DNS_SUFFIXES, "invert": True}]
@@ -281,7 +303,9 @@ def build_singbox_config(data, mode="live", session=None, apps=None, opts=None):
                                           "secret": session["secret"]}}}
     if endpoints:
         cfg["endpoints"] = endpoints
-    return cfg, {"warnings": warnings, "tags": tags, "skipped": skipped, "rulesets": rulesets}
+    xcfg = build_xray_config(xlinks, "warning" if live else "info") if xlinks else None
+    return cfg, {"warnings": warnings, "tags": tags, "skipped": skipped, "rulesets": rulesets, "xray": xcfg,
+                 "xray_ids": [xo["tag"][len("acct-"):] for _so, xo in xlinks]}
 
 
 def write_config_files(cfg_dir, name, cfg, info):
@@ -289,6 +313,11 @@ def write_config_files(cfg_dir, name, cfg, info):
     ensure_dir(cfg_dir)
     write_rulesets(cfg_dir, info["rulesets"])
     path = os.path.join(cfg_dir, name)
+    side = xray_sidecar(path)
+    if info.get("xray"):
+        atomic_write_json(side, info["xray"], backup=False)
+    elif os.path.exists(side):
+        os.remove(side)
     atomic_write_json(path, cfg, backup=False)
     return path
 

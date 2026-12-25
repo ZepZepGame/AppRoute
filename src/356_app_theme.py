@@ -54,6 +54,9 @@
         fam, scale = ui_font_family(self), self.settings.get("font_scale", 100)
         theme_tk_options(self, pal, fam, scale)
         theme_style(ttk.Style(self), pal, fam, scale, self.theme_rowheight())
+        tab_pad = int(round(12 * max(1.0, self.winfo_fpixels("1i") / 96.0)))      # U8: جای نشانگر دو برابر در ردیف تب
+        ttk.Style(self).configure("Main.TNotebook.Tab", padding=(14, tab_pad))
+        ttk.Style(self).map("Main.TNotebook.Tab", padding=[("selected", (14, tab_pad))])   # وگرنه تب انتخاب‌شده کوچک می‌شود
         try:
             self.configure(background=pal["bg"])
         except tk.TclError:
@@ -278,6 +281,93 @@
         except (tk.TclError, ValueError, TypeError):
             pass
 
+    def dialog_fit(self, w):
+        """U4: دیالوگ از ناحیه‌ی کار صفحه بزرگ‌تر نشود؛ اگر بلندتر بود، بدنه اسکرول‌دار می‌شود
+        (دکمه‌هایی که مستقیم روی دیالوگ با side=bottom پک شده‌اند ثابت می‌مانند)."""
+        try:
+            rw, rh = w.resizable()
+            mw, mh = w.minsize()
+            if not (rw and rh) or mw > 1 or mh > 1:
+                return
+            w.update_idletasks()
+            left, top, right, bottom = work_area(self, w.winfo_rootx(), w.winfo_rooty())
+            maxw, maxh = right - left - 16, bottom - top - 48      # حاشیه‌ی قاب و عنوان پنجره
+            reqw, reqh = w.winfo_reqwidth(), w.winfo_reqheight()
+            if reqw <= maxw and reqh <= maxh:
+                return
+            if reqh > maxh and self.dialog_scroll(w):
+                reqw += 24                                          # جای اسکرول‌بار
+            cw, ch = min(reqw, maxw), min(reqh, maxh)
+            x = max(left, min(w.winfo_rootx(), right - cw - 16))
+            y = max(top, min(w.winfo_rooty() - 32, bottom - ch - 48))
+            w.minsize(min(cw, 420), min(ch, 280))
+            w.geometry(f"{cw}x{ch}+{x}+{y}")
+        except (tk.TclError, ValueError, TypeError, OSError) as ex:
+            self.log(f"dialog fit: {type(ex).__name__}")
+
+    def dialog_resize(self, dlg, body, foot):
+        """U5: بعد از باز/بسته شدن بخش، ارتفاع دیالوگ تنظیم می‌شود (حداکثر ناحیه‌ی کار؛ بیشتر = اسکرول)."""
+        try:
+            dlg.update_idletasks()
+            _left, top, _right, bottom = work_area(self, dlg.winfo_rootx(), dlg.winfo_rooty())
+            maxh = bottom - top - 48
+            need = body.winfo_reqheight() + foot.winfo_reqheight()
+            if need > maxh:
+                self.dialog_scroll(dlg)
+            h = min(need, maxh)
+            y = max(top, min(dlg.winfo_rooty() - 32, bottom - h - 48))
+            dlg.geometry(f"{dlg.winfo_width()}x{h}+{dlg.winfo_rootx()}+{y}")
+        except (tk.TclError, OSError) as ex:
+            self.log(f"dialog resize: {type(ex).__name__}")
+
+    def dialog_scroll(self, dlg):
+        """تنها قاب اصلی دیالوگ را داخل Canvas اسکرول‌دار می‌گذارد. چیدمان غیر از این = دست‌نخورده."""
+        mains = [c for c in dlg.winfo_children()
+                 if c.winfo_manager() == "pack" and str(c.pack_info().get("side")) == "top"]
+        if len(mains) != 1 or mains[0].winfo_class() not in ("TFrame", "Frame"):
+            return False
+        body = mains[0]
+        body.pack_forget()
+        cv = tk.Canvas(dlg, highlightthickness=0, bd=0, width=body.winfo_reqwidth(), height=200)
+        pal = getattr(self, "_pal", None)
+        if pal:
+            cv.configure(background=pal["bg"])
+        sb = ttk.Scrollbar(dlg, orient="vertical", command=cv.yview)
+        cv.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        cv.pack(side="left", fill="both", expand=True)
+        win = cv.create_window(0, 0, window=body, anchor="nw")
+        body.lift()                                                 # body بالای Canvas دیده شود
+        last = [None]
+
+        def sync(_e=None):
+            if not cv.winfo_exists() or not body.winfo_exists():
+                return
+            size = (cv.winfo_width(), max(cv.winfo_height(), body.winfo_reqheight()))
+            if size != last[0]:
+                last[0] = size
+                cv.itemconfigure(win, width=size[0], height=size[1])
+                cv.configure(scrollregion=(0, 0, size[0], size[1]))
+
+        def poll():                                                 # محتوای پویا (قالب‌ها/بخش بازشونده)
+            if cv.winfo_exists():
+                sync()
+                cv.after(400, poll)
+
+        def wheel(e):
+            try:
+                if e.widget.winfo_class() in ("Text", "Listbox", "Treeview", "TCombobox"):
+                    return
+                if cv.yview() != (0.0, 1.0):
+                    cv.yview_scroll(-3 if e.delta > 0 else 3, "units")
+            except (AttributeError, tk.TclError):
+                pass                                                # مثلا لیست کشویی Combobox
+        cv.configure(yscrollincrement=20)
+        cv.bind("<Configure>", sync)
+        dlg.bind("<MouseWheel>", wheel, add="+")
+        poll()
+        return True
+
     def theme_on_map(self, e):
         """هر دیالوگ تازه: عنوان هم‌تم + fade-in کوتاه (در Effects=Off یا ریدیوس‌ریدکشن فوری/بدون)."""
         w = e.widget
@@ -287,6 +377,7 @@
         except tk.TclError:
             return
         self.theme_dwm(w)
+        self.dialog_fit(w)
         self.dialog_minsize(w)
         if self.settings.get("effects") == "off":
             return

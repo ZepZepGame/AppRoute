@@ -14,11 +14,26 @@
         self.status_line_sync()
 
     def status_line_build(self, parent):
-        row = ttk.Frame(parent)
-        row.pack(fill="x", padx=10, pady=(8, 0))
-        self.status_lbl = ttk.Label(row, text=fa_text('Checking the connection...'))
-        self.status_lbl.pack(side="left")
-        self.status_fix = ttk.Button(row, text="Fix it", command=self.fix_dialog)    # فقط هنگام مشکل pack می‌شود
+        # MN7: متن وضعیت در ردیف تب‌ها کنار نشانگر اتصال است (ردیف جدا ندارد)
+        self.status_lbl = ttk.Label(self.nb, text=fa_text('Checking the connection...'), justify="right")
+        self.status_fix = ttk.Button(self.nb, text="Fix it", command=self.fix_dialog)    # فقط هنگام مشکل place می‌شود
+        self._status_bad = False
+
+    def status_place(self, room, edge):
+        """کنار نشانگر؛ جای کم = دوخطی، خیلی کم = پنهان (کلیک نشانگر همان جزئیات را دارد)."""
+        lbl, fix = self.status_lbl, self.status_fix
+        y = self.conn_lbl.winfo_reqheight() // 2
+        need = fix.winfo_reqwidth() + 6
+        if self._status_bad and room >= need:
+            fix.place(relx=1.0, x=-edge, y=y, anchor="e")
+            edge, room = edge + need, room - need
+        else:
+            fix.place_forget()
+        if room < 150:
+            lbl.place_forget()
+            return
+        lbl.configure(wraplength=room)
+        lbl.place(relx=1.0, x=-edge, y=y, anchor="e")
 
     def status_line_sync(self):
         lbl = getattr(self, "status_lbl", None)
@@ -34,11 +49,9 @@
                 text = fa_text("Connected, {n} programs go through the VPN").format(n=n)
             else:
                 text = fa_text("VPN is not connected; {n} programs are set to use it").format(n=n)
-            lbl.configure(text=text, foreground=self.CONN_STYLE[st["state"]][1],
-                          image=img_asset(lbl, f"{st['state']}20"), compound="right")      # B6 (198)
-            if bad:
-                self.status_fix.pack(side="left", padx=8)
-            else:
-                self.status_fix.pack_forget()
+            lbl.configure(text=text, foreground=self.CONN_STYLE[st["state"]][1])
+            self._status_bad = bad
+            if hasattr(self, "_mini_btn_job"):
+                self.mini_btn_later()
         except tk.TclError:
             pass

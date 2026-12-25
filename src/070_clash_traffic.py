@@ -2,12 +2,25 @@
 # فاز 4: مدیریت هسته‌ی sing-box (D1): دانلود / نصب / اجرا / پایش / Clash API
 # ---------------------------------------------------------------------------
 CORE_REPO = "SagerNet/sing-box"
-CORE_PINNED_VERSION = "1.14.4"        # نسخه‌ی pin‌شده (D8)؛ کانفیگ‌ها با همین تست می‌شن. آپدیت فقط با تایید کاربر
+CORE_PINNED_VERSION = "1.14.11"        # نسخه‌ی pin‌شده (D8)؛ کانفیگ‌ها با همین تست می‌شن. آپدیت فقط با تایید کاربر
 # sha256 فایل‌های رسمی (از دانلود مستقیم GitHub روی TLS گرفته شده). معماری‌هایی که اینجا نیستن: digest مربوط به API یا "تایید نشده"
 CORE_PINNED_SHA256 = {
-    "1.14.4-windows-amd64": "99185d75d314a07dbba4a130c8ad986cbeb629a07927975636b341ca61f991df",
+    "1.14.11-windows-amd64": "8cccfc8e6c8f1fe5c52095f62140b86c0b507a94b94010db4281b7dec7c27405",
+    "1.14.11-windows-arm64": "a5f7c429fd35d258310f47ecd5a2ba94e1758dd41ae7ef2608072389010c3312",
 }
 CORE_DIR = os.path.join(SM_DIR, "core")
+XRAY_REPO = "XTLS/Xray-core"              # فاز XR: هسته‌ی دوم
+XRAY_PINNED_VERSION = "26.12.22"
+XRAY_PINNED_SHA256 = {
+    "26.12.22-windows-amd64": "911102b2e68f91e38c44a54081657c25c586a1f4119a809b68e24c2e382a369d",
+    "26.12.22-windows-arm64": "7617ed02a0cbe8c1257d042b3adc0ce480df148fbd60dce72259341e606811db",
+}
+
+
+def xray_exe_path():
+    return os.path.join(CORE_DIR, "xray", "xray.exe" if IS_WIN else "xray")
+
+
 CFG_DIR = os.path.join(SM_DIR, "cfg")
 LOGS_DIR = os.path.join(SM_DIR, "logs")
 CORE_EXE = "sing-box.exe" if IS_WIN else "sing-box"

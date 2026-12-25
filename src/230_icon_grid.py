@@ -171,6 +171,9 @@ class IconGrid(tk.Canvas):
         self.hide_tip()
         iid = self.at(e)
         ctrl, shift = bool(e.state & 0x4), bool(e.state & 0x1)
+        self.app.close_editor(True)
+        self.app.rename_cancel()
+        was = bool(iid) and self.app.tree.selection() == (iid,)      # U7: قبل از این کلیک انتخاب بود؟
         if iid and ctrl:                                  # 9C.4: Ctrl+کلیک = اضافه/حذف از انتخاب
             self.toggle(iid)
             self._drag = None
@@ -184,7 +187,7 @@ class IconGrid(tk.Canvas):
         self.select(iid)
         if iid:
             self._anchor = iid
-        self._drag = {"iid": iid, "x": e.x, "y": e.y, "on": False} if iid else None
+        self._drag = {"iid": iid, "x": e.x, "y": e.y, "on": False, "was": was} if iid else None
 
     def on_drag(self, e):
         d = self._drag
@@ -209,6 +212,9 @@ class IconGrid(tk.Canvas):
         d, self._drag = self._drag, None
         self.delete("drop")
         self.configure(cursor="")
+        if d and not d["on"] and d.get("was") and self.at(_e) == d["iid"] and self.on_name(_e):
+            iid = d["iid"]
+            self.app.rename_later(iid, lambda: self.rename(iid))
         if not d or not d["on"] or "slot" not in d or d["iid"] not in self.ids:
             return
         slot, src = d["slot"], self.ids.index(d["iid"])
@@ -218,7 +224,26 @@ class IconGrid(tk.Canvas):
             self.app.tree.move(d["iid"], "", slot)
             self.app.sync_order()
 
+    # ---------- U7: تغییر نام در نمای آیکون ----------
+    def on_name(self, e):
+        """کلیک روی نام (زیر آیکون)؟"""
+        return self.canvasy(e.y) % self.cell_h >= 10 + self.app.icon_px()
+
+    def rename(self, iid):
+        it = self.app.get(iid)
+        if not it or iid not in self.ids or not self.winfo_ismapped():
+            return
+        self.hide_tip()
+        n = self.ids.index(iid)
+        x = (n % self.cols) * self.cell_w + 6
+        y = (n // self.cols) * self.cell_h + 8 + self.app.icon_px() - int(self.canvasy(0))
+        self.app.close_editor(True)
+        two = "\n" in wrap_name(it.get("name", ""), self.cell_w - 12, self.font.measure)
+        h = 2 * self.line_h + 4 if two else self.line_h + 6       # اسم دوخطی: کادر هر دو خط را بپوشاند
+        self.app.cell_editor(self, iid, "name", it.get("name", ""), (x, y, self.cell_w - 12, h))
+
     def on_double(self, e):
+        self.app.rename_cancel()
         iid = self.at(e)
         if iid:
             self._drag = None

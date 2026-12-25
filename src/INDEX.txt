@@ -16,10 +16,14 @@
     CoreManager, __init__, cfg, exe_path, installed, wintun_present, version, _mirror, release_info, latest_version, _api, _mirror_api, download, _rm, install, cleanup_old, new_session, check_config, running, start, _hint, _read_output, log_tail, _kill, _release, stop, restart, shutdown, poll, may_restart, backoff_s, note_restart, cleanup_orphans, status
 090_outbounds.py  (22 KB)
     ConfigError, UnsupportedAccount, acct_tag, group_ref, find_group, group_members, group_outbound, _alpn_list, _regex_escape, exe_to_regex, dir_to_regex, app_patterns, _tls_block, _transport_block, account_to_outbound, manual_proxy_outbound, dns_server_from_url, _ruleset_obj, parse_direct_extra, _custom_rule_matcher, split_rule_values, validate_rule, validate_rule_set, validate_routing, routing_to_json, routing_from_json
+095_xray_config.py  (فاز XR: توابع خالص بدون I/O)
+    CORE_CHOICES, XRAY_PROTOCOLS, XRAY_ONLY_NETWORKS, XRAY_NETWORKS, XRAY_NEEDED_TEXT, xray_required, resolve_core, _xray_stream, account_to_xray_outbound, xray_link, build_xray_config, xray_sidecar
+096_xray_manager.py  (فاز XR: XrayManager(CoreManager) — نصب/اجرا/پایش هسته‌ی Xray کنار sing-box)
+    XrayManager: exe_path, version, _probe_version, release_info, install, cleanup_old, check_config, start (و متدهای ارثی از CoreManager: stop/poll/log_tail/...)
 100_singbox_config.py  (14 KB)
     build_singbox_config, write_config_files, write_rulesets, atomic_read_json_plain, add_rs
 110_account_dialog.py  (21 KB)
-    acc_tls_choices, acc_network_choices, validate_account, AccountDialog, tcp_ping, run_parallel, test_fail_text, apply_test_result, is_dead, health_apply, health_why_text, health_record, account_health, fastest_account, __init__, _field, _refresh, _on_protocol, collect, _preview, _copy_link, _show_outbound, _ok, work
+    acc_tls_choices, acc_network_choices, validate_account, AccountDialog, tcp_ping, run_parallel, test_fail_text, fail_detail (فاز XR), apply_test_result, is_dead, health_apply, health_why_text, health_record, account_health, fastest_account, __init__, _field, _refresh, _on_protocol, collect, _preview, _copy_link, _show_outbound, _ok, work
 120_tests_diag.py  (19 KB)
     TestCancelled, _UpStop, proxy_opener, speed_download, _UpBody, speed_upload, speed_fail_text, proxy_json, parse_ip_info, dns_verdict, info_lookup, log_level_of, fmt_bytes, conn_age, direct_opener, parse_cf_trace, http_probe, tunnel_e2e_check, _conn_start_ts, stalled_conns, tunnel_diag_run, tunnel_diag_verdict, tunnel_diag_report, __init__, read, elapsed, num, add
 130_location_map.py  (24 KB)
@@ -85,7 +89,7 @@
 240_app_init.py  (22 KB)
     App, __init__, on_window_close, tray_show, tray_notify, tray_refresh, tray_command, auto_on_exit, auto_tick, auto_dialog, adv_dialog, hist_observe, stats_dialog, palette_commands, palette, screen_rect
 245_app_mini.py  (9 KB)
-    mini_detail (Q3), mini_text_now (Q3), mini_conf, mini_active, mini_startup, mini_toggle, mini_reserve_on, mini_enter, mini_shutdown, mini_exit, mini_tray_sync, mini_close_request, mini_vars, mini_options_menu, mini_fill_monitors, mini_opt_changed, mini_build, mini_menu, mini_text, mini_hover, mini_fullscreen, mini_tick, mini_fa (W5)، on_minimize/minimize_to_mini (W6)، U32: mini_wd_bind_all/mini_wd_press/mini_wd_motion/mini_wd_release/mini_wd_ghost/mini_dock_to (درگ خود نوار Mini و چسبیدن به لبه؛ هوک Canvasها در 238/239، اتصال در mini_fill از 246)
+    mini_detail (Q3), mini_text_now (Q3), mini_conf, mini_active, mini_startup, mini_toggle, mini_reserve_on, mini_enter, mini_shutdown, mini_exit, mini_tray_sync, mini_close_request, mini_vars, mini_options_menu, mini_fill_monitors, mini_opt_changed, mini_build, mini_menu, mini_text, mini_hover, mini_net_draw (نمایشگر نمودار+گیج روی همه‌ی تب‌ها)، mini_fullscreen, mini_tick, mini_fa (W5)، on_minimize/minimize_to_mini (W6)، U32: mini_wd_bind_all/mini_wd_press/mini_wd_motion/mini_wd_release/mini_wd_ghost/mini_dock_to (درگ خود نوار Mini و چسبیدن به لبه؛ هوک Canvasها در 238/239، اتصال در mini_fill از 246)
 246_app_mini_panels.py  (14 KB)
     (متدهای App) MINI_TAB_NAMES, mini_button, mini_toast, mini_popup, mini_set_tab, mini_fill, mini_tab_programs, mini_tab_tunnel, mini_tip, mini_build_tunnel, mini_ctl_update, mini_core_menu, mini_lockdown_toggle, mini_all_toggle (Q4), mini_sysproxy_menu (Q4), mini_sysproxy_set (Q4), mini_private_text/mini_private_toggle/mini_tab_ai/mini_ai_history (Q4، تب AI), mini_acc_pick, mini_use_ref, mini_chip_click, mini_chip_menu, mini_tab_traffic, mini_app_icon, mini_build_traffic, mini_tr_click, mini_tr_do, mini_panel_tick
 250_app_storage_ui.py  (24 KB)
@@ -160,7 +164,7 @@
     ui_advanced, ui_tabs_apply (در Simple تب‌های Tunnel/AI/Traffic فقط hide می‌شوند)، ui_mode_set/ui_mode_toggle/ui_apply (تعویض زنده)، settings_tabs (در Simple فقط General و Backup)، menu_clear، fill_add_menu/fill_row_menu/fill_empty_menu (منوهای تب Programs؛ موارد advanced فقط در Advanced)
     (settings[ui_mode] در 010 DEFAULT_SETTINGS و 250 load؛ o_ui/o_ui_adv در settings_vars 359؛ View > Advanced mode در build_menu 250؛ جعبه‌ی Interface در settings_tab_general 359؛ 310 open_editor در Simple تیک Tunnel only/Also use proxy را نشان نمی‌دهد)
 364_app_connect.py  (متدهای App، Y4 — بعد از 363 در parts.txt)
-    connect_is_on, connect_sync (برچسب دکمه‌ی Connect/Disconnect/Connecting...)، connect_toggle, connect_fail, connect_when, connect_clip (کلیپ‌بورد: sub/links)، connect_step_clip, connect_add_sub, connect_add_links, connect_level, connect_candidates (اکانت‌های زنده‌ی غیر-bad؛ رتبه ok/unknown قبل از warn)، connect_test, connect_step_pick, connect_step_pre (quick_check اگر باشد، Y7)، connect_step_core (tunnel_sync)، connect_step_verify, connect_report, connect_default_offer, connect_start, connect_stop
+    connect_is_on, connect_sync (برچسب دکمه‌ی Connect/Disconnect/Connecting...)، connect_toggle, connect_fail, connect_when, connect_clip (کلیپ‌بورد: sub/links)، connect_step_clip, connect_add_sub, connect_add_links, connect_level, connect_candidates (اکانت‌های زنده‌ی غیر-bad؛ رتبه ok/unknown قبل از warn)، connect_test, connect_step_pick, connect_step_pre (quick_check اگر باشد، Y7)، connect_step_core (tunnel_sync)، connect_step_verify, connect_report, connect_default_offer, connect_start, connect_running_apps, connect_stop
     (دکمه‌ی connect_btn در build_programs_tab از 300؛ mini_connect_btn در 245؛ _sub_probe_cb در sub_probe از 290؛ connect_sync از conn_apply در 362؛ _connected در tunnel_drop از 340)
 365_app_fix.py  (متدهای App، Y5/Y6/Y7 — بعد از 364 در parts.txt)
     fix_actions(for_error)، fix_log، fix_recheck، fix_retest، fix_next_account، fix_restore_internet، fix_go_direct، fix_show (پنجره‌ی جمله + دکمه‌های رفع)، fix_dialog (کلیک روی نشانگر U27)،
@@ -179,7 +183,7 @@
 371_app_notify.py  (متدهای App، Y14 — قبل از 370 در parts.txt)
     NOTIFY_*، notify_gate(msg, level, key, many) — flash در 320 از آن رد می‌شود (سطح‌ها: info/notice/warn/error/safety)، ادغام هم‌کلید در 1.5s، تکرار info در 10s، settings[notify_info]
 370_app_lockdown_main.py  (16 KB)
-    elevate_if_needed, acquire_single_instance, report_crash, lockdown_save, lockdown_exit_save, lockdown_toggle, lockdown_turn_on, lockdown_resync, lockdown_turn_off, lockdown_status, lockdown_verify, remove_all_locks, lockdown_startup, lockdown_on_exit, on_close, cleanup
+    elevate_if_needed, acquire_single_instance, report_crash, lockdown_save, lockdown_exit_save, lockdown_toggle, lockdown_turn_on, lockdown_resync, lockdown_turn_off, lockdown_status, lockdown_verify, remove_all_locks, lockdown_startup, lockdown_on_exit, exit_running_dialog, on_close, cleanup
 372_app_add_panel.py  (N9-N11)
     add_detect, start_menu_apps, add_submit, add_panel, add_installed_dialog
 373_app_simple_status.py  (N13/N14)

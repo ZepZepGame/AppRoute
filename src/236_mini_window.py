@@ -37,6 +37,57 @@ def mini_snap_target(point, monitors):
     return best, edge
 
 
+def menu_fg_install():
+    """منوی بازشده از پنجره‌ای که فوکوس نمی‌گیرد (Mini: WS_EX_NOACTIVATE) در ویندوز با کلیک بیرون بسته نمی‌شود.
+    قبل از هر tk_popup، اگر برنامه جلو نیست پنجره‌ی زیر موس جلو آورده می‌شود؛ بعد از بستن، پنجره‌ی قبلی برمی‌گردد."""
+    if not IS_WIN or getattr(tk.Menu, "_sm_fg", False):
+        return False
+    original = tk.Menu.tk_popup
+
+    def tk_popup(self, x, y, entry=""):
+        restore = menu_take_foreground(self, x, y)
+        try:
+            original(self, x, y, entry)
+        finally:
+            if restore is not None:
+                self._root().after(150, restore)          # اول دستور انتخاب‌شده اجرا شود
+
+    tk.Menu.tk_popup, tk.Menu._sm_fg = tk_popup, True
+    return True
+
+
+def menu_take_foreground(menu, x, y, u32=None, pid=None):
+    """-> تابع برگرداندن فوکوس، یا None اگر برنامه خودش جلو بود / خطا."""
+    try:
+        import ctypes
+        if u32 is None:
+            u32 = ctypes.WinDLL("user32")
+            u32.GetForegroundWindow.restype = ctypes.c_void_p
+            u32.GetAncestor.restype = ctypes.c_void_p
+            u32.GetAncestor.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+            u32.SetForegroundWindow.argtypes = [ctypes.c_void_p]
+            u32.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        prev = u32.GetForegroundWindow()
+        owner = ctypes.c_ulong(0)
+        u32.GetWindowThreadProcessId(prev, ctypes.byref(owner))
+        if owner.value == (os.getpid() if pid is None else pid):
+            return None
+        under = menu._root().winfo_containing(x, y) or menu.master
+        win = under.winfo_toplevel()
+        h = win.winfo_id()
+        hwnd = u32.GetAncestor(h, 2) or h                 # GA_ROOT
+        if not u32.SetForegroundWindow(hwnd):
+            return None
+
+        def restore():
+            if prev and u32.GetForegroundWindow() == hwnd:   # کاربر جای دیگر کلیک نکرده و پنجره‌ای باز نشده
+                u32.SetForegroundWindow(prev)
+
+        return restore
+    except Exception:
+        return None
+
+
 def mini_win_noactivate(win, click_through=False):
     """U32: Toplevel بی‌قاب را بدون فعال‌سازی/دکمه‌ی نوار وظیفه می‌کند (WS_EX_TOOLWINDOW|NOACTIVATE)؛
     click_through = موس از آن رد می‌شود (WS_EX_TRANSPARENT). خطا/غیرویندوز = False، بدون کرش."""

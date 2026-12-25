@@ -641,6 +641,7 @@
             self.lock_from_editor(item, bool(v_strict.get()))
             if cdh:
                 item["cooldown_h"] = cdh
+                item.pop("no_cooldown", None)
             else:
                 item.pop("cooldown_h", None)
             if "run" in timers:
@@ -657,10 +658,26 @@
                     self.tree.set(item["id"], col, item.get(col, ""))
                 self.update_rows()
 
-        bf = ttk.Frame(frm)
-        bf.grid(row=r, column=0, columnspan=3, sticky="e", pady=(10, 0))
+        bf = ttk.Frame(dlg, padding=(12, 0, 12, 12))              # U3: دکمه‌ها ثابت پایین، همیشه دیده می‌شوند
+        bf.pack(side="bottom", fill="x", before=frm)
         ttk.Button(bf, text="Cancel", command=dlg.destroy).pack(side="right", padx=(6, 0))
         ttk.Button(bf, text="OK", command=ok).pack(side="right")
+
+        # U5: فقط نام/مقصد/پوشه/تونل دیده می‌شود؛ بقیه در بخش بازشونده (پیش‌فرض بسته)
+        basic = {int(w.grid_info()["row"]) for w in (ents["name"], ents["target"], ents["start_in"], cb_tun)}
+        extra = [w for w in frm.grid_slaves() if int(w.grid_info()["row"]) not in basic]
+        for w in extra:
+            w.grid_remove()
+        shown = [False]
+
+        def more():
+            shown[0] = not shown[0]
+            for w in extra:
+                w.grid() if shown[0] else w.grid_remove()
+            more_btn.configure(text="Fewer options \u25b4" if shown[0] else "More options \u25be")
+            self.dialog_resize(dlg, frm, bf)
+        more_btn = ttk.Button(bf, text="More options \u25be", command=more)
+        more_btn.pack(side="left")
         dlg.bind("<Return>", ok)
         dlg.bind("<Escape>", lambda ev: dlg.destroy())
         self._center(dlg, 700)

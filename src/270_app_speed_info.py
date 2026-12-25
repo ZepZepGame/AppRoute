@@ -1,3 +1,14 @@
+    def fail_info(self, aid, exc):
+        """فاز XR: -> (برچسب کوتاه, متن کامل برای لاگ) از خطا و لاگ هسته‌ی تست."""
+        ring, tc = [], self.tcore
+        if tc is not None:
+            ring = list(tc.ring) + (list(tc.xray.ring) if tc.xray is not None else [])
+        with self.tstore.lock:
+            a = self.tstore.get_account(aid)
+            reality = bool(a) and a.get("tls") == "reality"
+        label, line = fail_detail(exc, ring, "acct-" + str(aid), reality)
+        return label, label + (f" | {line}" if line else "")
+
     # ---------- 7.6: Speed test ----------
     def acc_speed(self, scope):
         """Speed test صفی (یکی‌یکی): سلکتور proxy-select هسته‌ی تست روی اکانت می‌ره و دانلود (و اختیاری آپلود) از HTTP proxy لوکال انجام می‌شه."""
@@ -80,8 +91,9 @@
                 else:
                     a["speed_down"] = a["speed_up"] = None
         if not good:
-            st["err"] = f"{name}: {speed_fail_text(val)}"
-            self.log(f"speed test failed ({name}): {speed_fail_text(val)}")
+            label, detail = self.fail_info(aid, val)
+            st["err"] = f"{name}: {label}"
+            self.log(f"speed test failed ({name}): {detail}")
         st["done"] = st.get("done", 0) + 1
         st["ok" if good else "bad"] = st.get("ok" if good else "bad", 0) + 1
         self.test_bar["value"] = st["done"]
@@ -161,8 +173,9 @@
                 if good and cc in COUNTRIES and (a.get("geo") or {}).get("src") != "manual":
                     a["geo"] = {"cc": cc, "lat": info.get("lat"), "lon": info.get("lon"), "src": "exit", "ts": int(time.time())}
         if not good:
-            st["err"] = f"{name}: {speed_fail_text(val)}"
-            self.log(f"info test failed ({name}): {speed_fail_text(val)}")
+            label, detail = self.fail_info(aid, val)
+            st["err"] = f"{name}: {label}"
+            self.log(f"info test failed ({name}): {detail}")
         st["done"] += 1
         st["ok" if good else "bad"] += 1
         self.test_bar["value"] = st["done"]

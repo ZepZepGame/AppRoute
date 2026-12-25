@@ -332,9 +332,6 @@
         if left > 0 and auto:
             self.log(f"auto: {it['name']!r} is in cooldown ({fmt(left)}), skipped")
             return
-        if left > 0 and not _delayed and not messagebox.askyesno(
-                "Cooldown", fa_text('{0} still left on the timer.\nStart anyway?').format(fmt(left))):
-            return
         dly = adv_cfg(it)["delay_s"]
         if dly and not _delayed:                      # 9C.3: Advanced > Start delay
             wait = self.__dict__.setdefault("_adv_wait", set())
@@ -511,21 +508,32 @@
                     pass
 
     def wait_dead(self, pids):
-        """بعد از taskkill تا 2.5 ثانیه صبر می‌کنه؛ لیست پروسه‌هایی که هنوز زنده‌ان."""
+        """بعد از taskkill تا 8 ثانیه صبر می‌کنه (مرورگرهای سنگین دیر بسته می‌شن) و یک بار دوباره taskkill می‌زنه؛ لیست زنده‌ها."""
         if not self.scanner:
             return []
-        end = time.time() + 2.5
+        self.rescan()
+        born = {p: self.proc_info[p][2] for p in pids if p in self.proc_info}     # زمان ساخت: PID دوباره‌استفاده‌شده حساب نشود
+        start = time.time()
+        again = False
         while True:
-            self.rescan()
-            alive = [p for p in pids if p in self.proc_info]
-            if not alive or time.time() > end:
+            alive = [p for p in born if p in self.proc_info and self.proc_info[p][2] == born[p]]
+            waited = time.time() - start
+            if not alive or waited > 8:
                 return alive
+            if not again and waited > 2:
+                again = True
+                self.terminate(alive)
             time.sleep(0.15)
+            self.rescan()
 
     def kill(self, iid, cooldown=True):
         it = self.get(iid)
         if not it:
             return False
+        if self.is_self_item(it):                  # Kill کردن خودمان برنامه را می‌بست و حذف ذخیره نمی‌شد
+            for d in (self.procs, self.pids, self.owned):
+                d.pop(iid, None)
+            return True
         self._end_reason[iid] = "kill"
         self._auto_due.pop(iid, None)
         self._auto_count.pop(iid, None)
@@ -535,6 +543,7 @@
         proc = self.procs.pop(iid, None)
         if proc is not None and proc.poll() is None:
             pids.add(proc.pid)
+        pids.discard(os.getpid())
         if not pids and self.states.get(iid) != "running":
             self.flash(fa_text('"{0}": no process found to Kill (not Running)').format(it['name']))
             return False
@@ -547,9 +556,13 @@
             if alive:
                 if proc is not None and proc.poll() is None:
                     self.procs[iid] = proc
-                messagebox.showwarning(
-                    "Kill",
-                    fa_text('"{0}" was not closed (PID: {1}).\nThe program probably runs as Administrator; open shortcut_manager with Run as administrator too.\nThe timer did not start.').format(it['name'], ', '.join(map(str, alive))))
+                names = ", ".join(f"{(self.proc_info.get(p) or ('?',))[0]} ({p})" for p in alive[:6])
+                self.log(f"KILL {it['name']!r}: still alive after taskkill: {names}")
+                self.mini_guard()
+                if not cooldown:
+                    messagebox.showwarning("Kill", fa_text('"{0}" was not fully closed. Still running: {1}').format(it['name'], names), parent=self)
+                elif messagebox.askyesno("Kill", fa_text('"{0}" was not fully closed. Still running: {1}\n\nCount it as closed anyway and start its cooldown (if it has one)?').format(it['name'], names), parent=self):
+                    return self.mark_closed(iid, ask=False)
                 self.update_rows()
                 return False
         else:
@@ -561,8 +574,9 @@
         it["run_start"] = 0
         it["run_manual"] = False
         if cooldown:
-            it["cooldown_until"] = time.time() + self.cd_sec(it)
-            it["cooldown_total"] = self.cd_sec(it)
+            cd = self.cd_sec(it)
+            it["cooldown_until"] = time.time() + cd if cd else 0
+            it["cooldown_total"] = cd
         self.save_soon()
         self.update_rows()
         return True
@@ -665,7 +679,7 @@
         it["run_start"] = 0
         it["run_manual"] = False
         cd = self.cd_sec(it)
-        it["cooldown_until"] = time.time() + cd
+        it["cooldown_until"] = time.time() + cd if cd else 0
         it["cooldown_total"] = cd
         self.log(f"MARK-CLOSED {it['name']!r}: marked closed by user (state was "
                  f"{self.states.get(iid)}; ignoring {len(live)} live process(es): "

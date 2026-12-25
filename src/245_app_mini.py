@@ -49,7 +49,7 @@
             bar.bind("<Escape>", lambda e: self.mini_close_request())
             self.mini = bar
             self._mini_fs, self._mini_out, self._mini_err, self._mini_txt = False, 0.0, "", ""
-            self._mini_speed_txt = ""          # W4: سرعت‌سنج ثابت
+            self._mini_net_sig = None          # W4: نمایشگر ترافیک ثابت
             self.mini_build()
             bar.show()
             if not bar.winfo_viewable():
@@ -232,18 +232,19 @@
         # X1: متن وضعیت (اسم | Cooldown | تایمر | Running n) از نوار Mini حذف شد چون با تغییر عرضش بلوک آیکون‌ها را می‌لغزاند.
         # mini_lbl فقط یک ویجت نامرئی (بدون pack) است تا کدهای قدیمی که configure(text=) می‌زنند خطا ندهند؛ مشخصات برنامه فقط با tooltip (MiniTiles.show_tip).
         self.mini_lbl = tk.Label(bar.body, text="", bg=th["bg"], fg=th["fg"], font=font)
-        # W4: سرعت‌سنج ثابت (همیشه در نوار Mini، همه‌ی تب‌ها)؛ عرض ثابت تا با تغییر رقم‌ها چیزی جابه‌جا نشود
-        self.mini_speed_lbl = tk.Label(bar.body, text=self.mini_speed_text(), bg=th["bg"], fg=th["dim"],
-                                       anchor="n" if vertical else "w", padx=2 if vertical else 10,
-                                       pady=8 if vertical else 0, font=font, justify="left",
-                                       width=7 if vertical else 20)
-        self.mini_speed_lbl.pack(side=side, fill=fill)
-        # U27: نشانگر اتصال (شکل+رنگ) کنار سرعت‌سنج. خود Canvas است (بدون Label زیرین که روی تصویر رسم شود)
-        csize = int(round(22 * max(1.0, bar.winfo_fpixels("1i") / 96.0)))
+        # W4: نمایشگر ترافیک (نمودار ↓/↑ + گیج) روی همه‌ی تب‌ها؛ اندازه‌ی ثابت تا با تغییر رقم‌ها چیزی جابه‌جا نشود
+        scale = max(1.0, bar.winfo_fpixels("1i") / 96.0)
+        self.mini_net_cv = cv = tk.Canvas(bar.body, width=int((60 if vertical else 196) * scale),
+                                          height=int((108 if vertical else 36) * scale), bg=th["bg"], highlightthickness=0, bd=0)
+        cv._scale, self._mini_net_sig = scale, None
+        cv.bind("<Configure>", lambda e: self.mini_net_draw())
+        cv.pack(side=side, fill=fill, padx=0 if vertical else 6)
+        # U27: نشانگر اتصال (شکل+رنگ) کنار نمایشگر ترافیک. خود Canvas است (بدون Label زیرین که روی تصویر رسم شود)
+        csize = int(round(44 * max(1.0, bar.winfo_fpixels("1i") / 96.0)))      # U8: دو برابر
         self.mini_conn_lbl = tk.Canvas(bar.body, width=csize, height=csize, bg=th["bg"], highlightthickness=0, bd=0, cursor="hand2")
         self.mini_conn_lbl._size = csize
         self.mini_conn_lbl.bind("<Button-1>", lambda e: self.conn_click(True))
-        self.mini_conn_lbl.pack(side=side, padx=4, pady=8 if vertical else 0, before=self.mini_speed_lbl)
+        self.mini_conn_lbl.pack(side=side, padx=4, pady=4 if vertical else 0, before=self.mini_net_cv)
         # Y4: دکمه‌ی Connect/Disconnect کنار نشانگر (عرض ثابت تا با عوض شدن متن بلوک آیکون‌ها نلغزد)
         self.mini_connect_btn = tk.Label(bar.body, text="Connect", bg=th["bg"], fg=th["fg"], font=font, cursor="hand2",
                                          width=11, padx=6, pady=8 if vertical else 0)
@@ -292,7 +293,8 @@
                 stack.extend(w.winfo_children())
                 if getattr(w, "_mini_wd_bound", False):
                     continue
-                if not (isinstance(w, tk.Frame) or (isinstance(w, tk.Label) and not str(w.cget("cursor")))):
+                if not (isinstance(w, tk.Frame) or w is getattr(self, "mini_net_cv", None)
+                        or (isinstance(w, tk.Label) and not str(w.cget("cursor")))):
                     continue
                 w._mini_wd_bound = True
                 w.bind("<ButtonPress-1>", self.mini_wd_press, add="+")
@@ -536,16 +538,71 @@
         txt = f"Running {c.get('running', 0)}  |  Cooldown {c.get('cooldown', 0) + c.get('soon', 0)}"
         return self.mini_fa(txt + ("  |  Lockdown ON" if self.settings.get("lockdown") else ""))
 
-    def mini_speed_text(self):
-        """W4: سرعت‌سنج ثابت نوار Mini؛ از همان داده‌ی self._tdash که tdash_feed (poll موجود Clash API) پر می‌کند
-        (300_app_core_settings.tunnel_ui_tick حالا وقتی Mini فعاله هم این داده را تازه نگه می‌دارد، بدون تایمر جدا).
-        هسته خاموش یا داده‌ی هنوز نیامده = خط تیره."""
-        d = getattr(self, "_tdash", None)
-        vertical = self.mini_active() and self.mini.edge in ("left", "right")
-        if not d or not self.core.running():
-            return "\u2193 --\n\u2191 --" if vertical else "\u2193 --   \u2191 --"
-        down, up = fmt_speed(d.get("down", 0.0)), fmt_speed(d.get("up", 0.0))
-        return f"\u2193{down}\n\u2191{up}" if vertical else f"\u2193{down}  \u2191{up}"
+    def mini_net_draw(self):
+        """W4: نمایشگر ثابت نوار Mini (مثل داشبورد 357: نمودار ↓/↑ و گیج سرعت کل)؛ داده = self._tdash که tdash_feed پر می‌کند
+        (tunnel_ui_tick وقتی Mini فعاله هم تازه‌اش می‌کند). هسته خاموش = خط تیره. بدون تغییر داده دوباره رسم نمی‌شود."""
+        cv = getattr(self, "mini_net_cv", None)
+        if cv is None or not self.mini_active():
+            return
+        try:
+            th, k = self.mini.theme, cv._scale
+            vertical = self.mini.edge in ("left", "right")
+            W, H = cv.winfo_width(), cv.winfo_height()
+            if W <= 1 or H <= 1:
+                W, H = cv.winfo_reqwidth(), cv.winfo_reqheight()
+            d = getattr(self, "_tdash", None) if self.core.running() else None
+            down, up = (d["down"], d["up"]) if d else (0.0, 0.0)
+            downs = tuple(self._tdash_down[-SPARK_SAMPLES:]) if d else ()
+            ups = tuple(self._tdash_up[-SPARK_SAMPLES:]) if d else ()
+            icon = self.top_app_icon(int(round(20 * k))) if d else None      # برنامه‌ی پرمصرف وسط گیج
+            sig = (W, H, bool(d), down, up, downs, ups, str(icon))
+            if sig == self._mini_net_sig:
+                return
+            self._mini_net_sig = sig
+            cv.delete("all")
+
+            def px(v):
+                return int(round(v * k))
+
+            def speed(v):
+                return fmt_speed(v) if d else "--"
+            font = (ui_font_family(self), -px(10))
+            if vertical:                                 # نمودار بالا، گیج زیرش
+                sx0, sx1, sy0, sy1 = px(1), W - px(1), px(2), px(56)
+                head = px(26)
+                gd = min(px(48), W - px(10))
+                gx, gy = (W - gd) / 2, sy1 + px(8)
+            else:                                        # نمودار چپ، گیج راست
+                gd = px(46)
+                gx = W - gd - px(5)
+                sh = min(H - px(2), px(52))
+                sx0, sx1, sy0 = px(1), int(gx) - px(9), (H - sh) // 2
+                sy1, head = sy0 + sh, px(13)
+                gy = (H - gd / 2 - px(12)) / 2 + px(1)
+            cv.create_rectangle(sx0, sy0, sx1, sy1, outline=th["line"])
+            vmax = (d.get("cap") if d else 0.0) or 131072.0
+            for series, color in ((ups, th["dim"]), (downs, th["accent"])):
+                pts = spark_points(series, sx1 - sx0 - 2, sy1 - sy0 - head, vmax)
+                if pts:
+                    cv.create_line(*[v + (sx0 + 1 if i % 2 == 0 else sy0 + head) for i, v in enumerate(pts)],
+                                   fill=color, width=max(1, px(1.5)))
+            cv.create_text(sx0 + px(3), sy0 + px(1), text="\u2193 " + speed(down), fill=th["accent"], font=font, anchor="nw")
+            if vertical:
+                cv.create_text(sx0 + px(3), sy0 + px(13), text="\u2191 " + speed(up), fill=th["dim"], font=font, anchor="nw")
+            else:
+                cv.create_text(sx1 - px(3), sy0 + px(1), text="\u2191 " + speed(up), fill=th["dim"], font=font, anchor="ne")
+            box, width = (gx, gy, gx + gd, gy + gd), px(5)
+            cv.create_arc(*box, start=180, extent=-180, style="arc", outline=th["line"], width=width)
+            room = max(vmax, down + up)                  # دو کمان هیچ‌وقت روی هم نمی‌افتند
+            if down / room > 0.004:                      # دانلود: آبی از چپ
+                cv.create_arc(*box, start=180, extent=-180 * down / room, style="arc", outline=th["accent"], width=width)
+            if up / room > 0.004:                        # آپلود: قرمز از سمت مخالف (راست)
+                cv.create_arc(*box, start=0, extent=180 * up / room, style="arc", outline="#e5484d", width=width)
+            cv.create_text(gx + gd / 2, gy + gd / 2 + px(3), text=speed(down + up), fill=th["dim"], font=font, anchor="n")
+            if icon is not None:
+                cv.create_image(gx + gd / 2, gy + gd / 2 - px(8), image=icon)
+        except tk.TclError:
+            pass
 
     def mini_hover(self, bar, cfg):
         """Auto-hide: نوار 2px؛ موس روی لبه = باز؛ 0.6 ثانیه بیرون = بسته."""
@@ -611,10 +668,7 @@
                 if txt != self._mini_txt:
                     self._mini_txt = txt
                     self.mini_lbl.configure(text=txt)
-                spd = self.mini_speed_text()                      # W4: سرعت‌سنج ثابت
-                if spd != self._mini_speed_txt:
-                    self._mini_speed_txt = spd
-                    self.mini_speed_lbl.configure(text=spd)
+                self.mini_net_draw()                              # W4: نمایشگر ترافیک ثابت
                 self.mini_panel_tick()
             self._mini_err = ""
         except Exception as e:

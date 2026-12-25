@@ -4,13 +4,15 @@ LD_PREV = os.path.join(SM_DIR, "lockdown_prev.json")
 LD_CMD = os.path.join(SM_DIR, "unlock.cmd")
 LD_PROFILES = {"domainprofile": "DomainProfile", "privateprofile": "StandardProfile",
                "publicprofile": "PublicProfile"}
-LD_RULES = ("core", "tun4", "tun6", "lan4", "lan6")
+LD_RULES = ("core", "xray", "tun4", "tun6", "lan4", "lan6")
 
 
-def lockdown_allow_rules(core_exe):
+def lockdown_allow_rules(core_exe, xray_exe=None):
     """آرگومان‌های «netsh advfirewall ...» برای قانون‌های Allow: هسته، مبدأ TUN، و LAN."""
     lan4 = ",".join(LOCAL_V4 + ("224.0.0.0/4", "255.255.255.255/32"))
-    specs = (("core", f"program={core_exe}"), ("tun4", "localip=172.19.0.0/30"),
+    if xray_exe is None:                  # فاز XR: Xray کنار sing-box (اگر بعدا نصب شود هم قانون آماده است)
+        xray_exe = os.path.join(os.path.dirname(core_exe), "xray", "xray.exe")
+    specs = (("core", f"program={core_exe}"), ("xray", f"program={xray_exe}"), ("tun4", "localip=172.19.0.0/30"),
              ("tun6", "localip=fdfe:dcba:9876::/126"), ("lan4", f"remoteip={lan4}"),
              ("lan6", "remoteip=fe80::/10,fc00::/7,ff00::/8"))
     return [["firewall", "add", "rule", f"name={LD_PREFIX}{n}", "dir=out", "action=allow", "enable=yes",

@@ -88,9 +88,7 @@
         m = self.add_menu
         self.menu_clear(m)
         m.add_command(label="Program / shortcut file...", command=self.add_files_dialog)
-        if self.ui_advanced():
-            m.add_command(label="Special shortcut... (e.g. Chrome profile)", command=self.special_dialog)
-        m.add_command(label="Command / empty...", command=self.add_item)
+        m.add_command(label="Add shortcut...", command=self.special_dialog)      # U5
         m.add_command(label="Add from clipboard (Ctrl+V)", command=self.add_from_clipboard)
 
     for _k, _v in {
@@ -131,8 +129,9 @@
                 else:
                     sub.add_command(label=lbl, command=cmd)
             m.add_cascade(label=title, menu=sub, **icon)
+            return sub
 
-        m.add_command(label="Start", command=self.start_selected)
+        m.add_command(label="Start", command=self.start_selected)          # خاکستری شدن: row_menu_popup (MN3)
         m.add_command(label="Kill", command=self.kill_selected)
         m.add_separator()
         m.add_command(label="VPN / Direct", command=self.route_toggle, **pic("direct16"))   # N13 (373)
@@ -146,25 +145,24 @@
                          ("Mark as closed / Start cooldown now", self.mark_closed_selected),
                          ("Set running time...", lambda: self.ask_timer("run")),
                          ("Set cooldown left...", lambda: self.ask_timer("cd"))], **pic("wait16"))
-        group("More", [("Duplicate", self.duplicate_item), ("Tags...", self.edit_tags),
+        more = group("More", [("Duplicate", self.duplicate_item), ("Tags...", self.edit_tags),
                        ("Bulk edit...", self.bulk_dialog), ("Auto run...", self.auto_dialog), (None, None),
                        ("Copy name", lambda: self.copy_field("name")),
                        ("Copy target", lambda: self.copy_field("target")),
-                       ("Open file location", self.open_location), (None, None),
-                       ("Undo  (Ctrl+Z)", self.history_step),
-                       ("Redo  (Ctrl+Y)", lambda: self.history_step(False))])
+                       ("Open file location", self.open_location)])
+        dsk = tk.Menu(more, tearoff=0)                                        # MN4
+        dsk.add_command(label="Start this program", command=lambda: self.hk_desktop_selected("start"))
+        dsk.add_command(label="Kill this program", command=lambda: self.hk_desktop_selected("kill"))
+        more.add_cascade(label="Create desktop shortcut", menu=dsk)
         if adv:
-            group("Advanced tools", [("Edit special...", self.edit_special), ("Free (no tunnel)", self.set_row_free),
+            group("Advanced tools", [("Edit special...", self.edit_special),            # MN2
                                      ("Verify tunnel", self.verify_tunnel), ("Advanced...", self.adv_dialog)])
-        m.add_cascade(label="Create desktop shortcut", menu=self.dsk_sub)
 
     def fill_empty_menu(self):
         m = self.empty_menu
         self.menu_clear(m)
         m.add_command(label="Add program / shortcut file...", command=self.add_files_dialog)
-        if self.ui_advanced():
-            m.add_command(label="Add special shortcut...", command=self.special_dialog)
-        m.add_command(label="Add command / empty...", command=self.add_item)
+        m.add_command(label="Add shortcut...", command=self.special_dialog)      # U5
         m.add_command(label="Add from clipboard (Ctrl+V)", command=self.add_from_clipboard)
         m.add_separator()
         m.add_command(label="Kill all running", command=self.kill_all)

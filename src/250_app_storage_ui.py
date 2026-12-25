@@ -120,11 +120,12 @@
         mb.add_cascade(label="Options", menu=mo)
         self.view_menu = tk.Menu(mb, tearoff=0)
         self.col_vars = {}
+        cols = tk.Menu(self.view_menu, tearoff=0)            # MN1
         for c in HIDEABLE:
             v = tk.BooleanVar(value=c not in self.settings["hidden_cols"])
             self.col_vars[c] = v
-            self.view_menu.add_checkbutton(label=f"Column: {COL_TITLES[c]}", variable=v,
-                                           command=self.apply_columns)
+            cols.add_checkbutton(label=COL_TITLES[c], variable=v, command=self.apply_columns)
+        self.view_menu.add_cascade(label="Columns", menu=cols)
         arrange = tk.Menu(self.view_menu, tearoff=0)        # 9B.10 + M2.2
         for label in ("Name", "Date added", "Last run", "Status", "Running time", "Cooldown left", "Tag",
                       "Tunnel / Free", "Country", "Target", "Custom"):
@@ -152,9 +153,11 @@
         mt.add_command(label="Kill all running", command=self.kill_all)
         mt.add_command(label="Reset all timers", command=self.reset_all)
         if adv:
-            mt.add_command(label="Diagnose selected", command=self.diagnose)
-            mt.add_command(label="Verify tunnel (selected)", command=self.verify_tunnel)
-            mt.add_command(label="Diagnose tunnel...", command=self.tunnel_diagnose)
+            dg = tk.Menu(mt, tearoff=0)                                                  # MN5
+            dg.add_command(label="Diagnose selected", command=self.diagnose)
+            dg.add_command(label="Verify tunnel (selected)", command=self.verify_tunnel)
+            dg.add_command(label="Diagnose tunnel...", command=self.tunnel_diagnose)
+            mt.add_cascade(label="Diagnose", menu=dg)
             ml = tk.Menu(mt, tearoff=0)                                                  # U11: فقط عمل‌های فوری؛ تنظیم‌ها توی Settings
             ml.add_command(label="Restore internet", command=self.lockdown_turn_off)
             ml.add_command(label="Status...", command=self.lockdown_status)
@@ -170,6 +173,9 @@
         mt.add_command(label="Find program...", accelerator="Ctrl+F", command=self.find_program)
         self.bind("<Control-f>", lambda e: self.find_program() if self.current_tab() == "programs" else None)
         mb.add_cascade(label="Tools", menu=mt)
+        mt.add_separator()                                                               # MN4
+        mt.add_command(label="Undo  (Ctrl+Z)", command=self.history_step)
+        mt.add_command(label="Redo  (Ctrl+Y)", command=lambda: self.history_step(False))
         mt.add_separator()
         mt.add_command(label="Restart as administrator", command=self.restart_admin)
         if adv:
@@ -185,7 +191,7 @@
 
     def build_notebook(self):
         """سه تب اصلی: Programs (رابط قبلی) | Tunnel | AI.  Ctrl+1/2/3 = تعویض تب."""
-        self.nb = ttk.Notebook(self)
+        self.nb = ttk.Notebook(self, style="Main.TNotebook")      # U8: ردیف تب بلندتر برای نشانگر اتصال
         self.nb.pack(fill="both", expand=True)
         self.tab_frames = {}
         for key, title in self.TABS:
@@ -230,10 +236,13 @@
                 if self.nb.tk.call(str(self.nb), "identify", "tab", x, 8) != "":
                     right = x
                     break
-            if w - right - 6 >= self.conn_lbl.winfo_reqwidth() + 6:
-                self.conn_lbl.place(relx=1.0, x=-4, y=3, anchor="ne")
+            cw = self.conn_lbl.winfo_reqwidth() + 6
+            if w - right - 6 >= cw:
+                self.conn_lbl.place(relx=1.0, x=-4, y=0, anchor="ne")
             else:
                 self.conn_lbl.place_forget()
+            if getattr(self, "status_lbl", None) is not None:      # MN7
+                self.status_place(w - right - cw - 16, cw + 4)
         except tk.TclError:
             pass
 
@@ -495,6 +504,7 @@
         delay, tested = a.get("delay_ms") or 0, bool(a.get("last_test"))
         tag = ("good" if delay < 500 else "mid" if delay < 1500 else "bad") if delay > 0 else ("bad" if tested else "")
         st = self.acc_status(a, delay, tested)
+        used = " · Xray" if st and a.get("core_used") == "xray" else ""     # 7.4: کدام هسته
         hcell, _hlvl, hwhy = self.health_cell(a)                    # Y16
         self._health_why[a["id"]] = hwhy
         row = {"star": "★" if a["id"] == default else "", "name": a["name"], "protocol": a["protocol"],
@@ -505,7 +515,7 @@
                "apps": self.acc_apps_text(a["id"]), "health": hcell,
                "speed": a.get("speed_down") or "", "speed_up": a.get("speed_up") or "", "country": " ".join(filter(None, (a.get("country"), a.get("exit_ip")))),
                "isp": a.get("isp") or "", "dns": a.get("dns_info") or "",
-               "status": st if st.startswith("OK") else fa_text(st)}      # V4: «OK» نشانه‌ی سلامت می‌ماند (در FA_UI «OK» = دکمه‌ی تأیید)
+               "status": (st if st.startswith("OK") else fa_text(st)) + used}      # V4: «OK» نشانه‌ی سلامت می‌ماند (در FA_UI «OK» = دکمه‌ی تأیید)
         return row, tag
 
     def acc_refresh(self):

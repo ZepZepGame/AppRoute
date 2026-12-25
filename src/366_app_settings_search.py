@@ -22,11 +22,12 @@
                                "میانبر موس تاریخچه سوال پر کردن فرم خصوصی"),
         ("ai", "Saved phrases", "snippet phrase expander text abbreviation جمله ذخیره‌شده میان‌بر متن"),
         ("backup", "Backup", "backup restore export import zip tunnel بک‌آپ بازگردانی خروجی ورودی"),
+        ("general", "When adding a program", "add ask tunnel cooldown question افزودن پرسش تونل کول داون"),
         ("backup", "Updates & reports", "update check version report crash url rollback آپدیت نسخه گزارش خطا برگشت"),
     )
     # کلیدهایی که Reset هر تب برمی‌گرداند. هرگز: اکانت‌ها/اشتراک‌ها، کلید AI، رمز قفل، لیست برنامه‌ها، زبان، حالت Simple/Advanced.
     SETTINGS_RESET = {
-        "general": ("topmost", "beep", "auto_cooldown", "mini_on_minimize", "close_to_tray", "close_ask", "notify_cooldown", "notify_exit",
+        "general": ("ask_tunnel_add", "ask_cooldown_add", "topmost", "beep", "auto_cooldown", "mini_on_minimize", "close_to_tray", "close_ask", "notify_cooldown", "notify_exit",
                     "notify_tunnel", "theme", "accent", "effects", "font_scale", "font_family", "active_delay_min"),
         "tunnel": ("lockdown_exit",),
         "ai": ("hk_show_on", "hk_show"),

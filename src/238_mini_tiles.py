@@ -58,6 +58,7 @@ class MiniTiles(tk.Canvas):
         self.step = self.tile
         self._drag, self._tip, self._tip_job, self._tip_iid = None, None, None, None
         self.dock_depth = 0
+        self._dock_hold = False
         self.bind("<Configure>", lambda e: self.redraw())
         self.bind("<MouseWheel>", self.on_wheel)
         self.bind("<ButtonPress-1>", self.on_press)
@@ -66,8 +67,8 @@ class MiniTiles(tk.Canvas):
         self.bind("<Double-1>", self.on_double)
         self.bind("<Button-3>", self.on_menu)
         self.bind("<Motion>", self.on_motion)
-        self.bind("<Leave>", lambda e: (self.hide_tip(), self.dock_hide()))
-        self.bind("<Destroy>", lambda e: (self.hide_tip(), self.dock_hide()))
+        self.bind("<Leave>", lambda e: (self.hide_tip(), self._dock_hold or self.dock_hide()))
+        self.bind("<Destroy>", lambda e: (self.ask_close(), self.hide_tip(), self.dock_hide()))
 
     # ---------- رسم ----------
     def redraw(self):
@@ -143,6 +144,8 @@ class MiniTiles(tk.Canvas):
 
     def on_press(self, e):
         self.hide_tip()
+        self.ask_close()
+        self._dock_hold = False
         self.dock_hide()                            # N3: با کلیک/درگ آیکون‌ها ثابت
         iid = self.at(e)
         self._drag = None
@@ -237,12 +240,60 @@ class MiniTiles(tk.Canvas):
                 self.app.sync_order()
             self.redraw()
             return
-        self.select(d["iid"])                   # Q1/Q3: تک‌کلیک فقط سلکت (جزئیات در نوار وضعیت)؛ کلید single_click دیگه اثری نداره
+        self.select(d["iid"])                   # Q1/Q3: تک‌کلیک سلکت می‌کند؛ اگر کلیک دوم نیامد، پنجره‌ی «باز شود؟»
+        if self.app.states.get(d["iid"]) != "running":
+            self._ask_job = self.after(520, self.ask_open, d["iid"], e.x_root, e.y_root)     # 520 = کمی بیشتر از فاصله‌ی دابل‌کلیک Tk
 
     def on_double(self, e):
+        self.ask_close()                        # دابل‌کلیک = اجرای مستقیم، بدون پرسش
         iid = self.at(e)                        # Q1: فقط دابل‌کلیک اجرا می‌کنه
         if iid:
             self.run(iid, e)
+
+    # ---------- پنجره‌ی کوچک «باز شود؟» بعد از تک‌کلیک ----------
+    def ask_close(self):
+        job, self._ask_job = getattr(self, "_ask_job", None), None
+        win, self._ask_win = getattr(self, "_ask_win", None), None
+        try:
+            if job:
+                self.after_cancel(job)
+            if win is not None:
+                win.destroy()
+        except tk.TclError:
+            pass
+
+    def ask_open(self, iid, x, y):
+        self._ask_job = None
+        it = self.app.get(iid)
+        if not it or self.app.states.get(iid) == "running":
+            return
+        self.ask_close()
+        self.hide_tip()
+        self._tip_iid = iid                     # tooltip روی پنجره نیفتد
+        win = self._ask_win = tk.Toplevel(self)
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        box = ttk.Frame(win, padding=10, relief="solid", borderwidth=1)
+        box.pack()
+        ttk.Label(box, text=fa_text('Open "{0}"?').format(it["name"]), wraplength=300).pack(pady=(0, 8))
+        row = ttk.Frame(box)
+        row.pack()
+
+        def yes():
+            self.ask_close()
+            self.app.activate(iid)
+        ttk.Button(row, text="Open", command=yes).pack(side="left", padx=4)
+        ttk.Button(row, text="No", command=self.ask_close).pack(side="left", padx=4)
+        win.bind("<Escape>", lambda ev: self.ask_close())
+        win.update_idletasks()
+        w, h = win.winfo_reqwidth(), win.winfo_reqheight()      # رو به داخل صفحه
+        tx = x - w - 14 if self.edge == "right" else x + 14
+        ty = y - h - 14 if self.edge == "bottom" else y + 18
+        d = self.dock_depth                                     # آیکون بزرگ‌شده‌ی هاور روی پنجره نیفتد
+        tx += {"left": d, "right": -d}.get(self.edge, 0)
+        ty += {"top": d, "bottom": -d}.get(self.edge, 0)
+        win.geometry(f"+{int(tx)}+{int(ty)}")
+        self.after(8000, lambda: getattr(self, "_ask_win", None) is win and self.ask_close())   # بی‌جواب = بسته می‌شود
 
     def select(self, iid):
         self.app.tree.selection_set(iid)
@@ -253,30 +304,40 @@ class MiniTiles(tk.Canvas):
         it = self.app.get(iid)
         if not it:
             return
-        if self.app.states.get(iid) in ("cooldown", "soon"):     # در کول‌داون اجرا نمی‌شود
-            self.popup_text(f"{it['name']}\nCooldown: {fmt(self.app.cooldown_left(it))}", e.x_root, e.y_root)
-            self._tip_job = self.after(2000, self.hide_tip)
-            return
-        self.app.activate(iid)
+        self.app.activate(iid)                   # کول‌داون فقط نمایشی است و جلوی اجرا را نمی‌گیرد
 
     def on_menu(self, e):
         """M6.1: همان منوی کامل راست‌کلیک جدول (Start/Kill/Tunnel/Restrict/Tags/Bulk edit/...)؛
         دستورهایی که پنجره‌ی کامل لازم دارند (Edit، Tags، Bulk edit، Advanced، Auto run، Delete، Undo/Redo)
         خودشان با app.mini_guard() اول به پنجره‌ی کامل برمی‌گردند (کد مشترک، بدون ساخت منوی جدا)."""
         self.hide_tip()
-        self.dock_hide()
+        self.ask_close()
         iid = self.at(e)
         if not iid:
+            self.dock_hide()
             self.app.mini_wd_menu(e)                 # N1: جای خالی = منوی خود Mini
             return
         if iid not in self.app.tree.selection():
             self.select(iid)
-        self.app.row_menu_popup(iid, e.x_root, e.y_root)
+        if self.dock:
+            self.dock_show(e, iid)
+        self._dock_hold = True                      # U2: تا منو باز است آیکون بزرگ بماند
+        try:
+            self.app.row_menu_popup(iid, e.x_root, e.y_root)
+        finally:
+            self.after(100, self.dock_release)
+
+    def dock_release(self):
+        """بعد از بسته شدن منو: اگر موس بیرون نوار است آیکون‌ها کوچک شوند."""
+        self._dock_hold = False
+        x, y = self.winfo_pointerx() - self.winfo_rootx(), self.winfo_pointery() - self.winfo_rooty()
+        if not (0 <= x < self.winfo_width() and 0 <= y < self.winfo_height()):
+            self.dock_hide()
 
     # ---------- tooltip ----------
     def on_motion(self, e):
         iid = self.at(e)
-        if self.dock:
+        if self.dock and not self._dock_hold:
             if iid and not e.state & 0x100:         # دکمه‌ی چپ پایین نباشد
                 self.dock_show(e, iid)
             else:

@@ -34,10 +34,42 @@
             elif res:
                 self.log(f"core: orphan cleanup closed {res} process(es)")
         self.run_bg(self.core.cleanup_orphans, done)        # 4.6: پروسه‌ی یتیم sing-box مدیر قبلی
+        xzip = os.path.join(getattr(sys, "_MEIPASS", ""), "xray.zip")
+        if getattr(sys, "frozen", False) and os.path.isfile(xzip) and not os.path.isfile(xray_exe_path()):
+            def unpack_xray():                           # فاز XR: Xray داخل exe
+                try:
+                    want = XRAY_PINNED_SHA256.get(f"{XRAY_PINNED_VERSION}-windows-{core_arch()}")
+                    if want and sha256_file(xzip) != want:
+                        raise CoreError("bundled xray.zip sha256 mismatch")
+                    XrayManager(log=self.log).install(xzip)
+                except Exception as e:
+                    self._bgq.put((self.log, (f"bundled xray install failed: {e}",)))
+            threading.Thread(target=unpack_xray, daemon=True).start()
+        self.after(4000, self.core_upgrade_check)
         self.after(1000, self._core_watch)
         self.after(3000, self.sysproxy_watch)               # P6: System proxy ویندوز (اعمال/پاک‌کردن با وضعیت هسته)
         self.traffic = TrafficCollector(self.core, StatsStore(os.path.join(SM_DIR, "stats.db")), log=self.log)
         self.traffic.start()                              # 9N/N1: شمارش ترافیک به تفکیک برنامه
+
+    def core_upgrade_check(self):
+        """فاز XR 2.2: sing-box نصب‌شده قدیمی‌تر از pin -> فقط با تایید کاربر آپدیت (یک بار در هر اجرا)."""
+        def done(ok, ver):
+            if not ok or not ver or not version_newer(CORE_PINNED_VERSION, ver):
+                return
+            self.log(f"core: installed sing-box {ver} is older than {CORE_PINNED_VERSION}")
+            if not messagebox.askyesno("Core", fa_text('The installed tunnel core ({0}) is old and may fail to connect to newer servers. Update it to {1} now?').format(ver, CORE_PINNED_VERSION), parent=self):
+                return
+            bundled = os.path.join(getattr(sys, "_MEIPASS", ""), "core.zip")
+            want = CORE_PINNED_SHA256.get(f"{CORE_PINNED_VERSION}-windows-{core_arch()}")
+            if getattr(sys, "frozen", False) and os.path.isfile(bundled) and want and sha256_file(bundled) == want and not self.core.running():
+                def installed(ok2, res):
+                    self.log(f"core: update {'OK ' + str(res) if ok2 else 'failed: ' + str(res)}")
+                    if not ok2:
+                        self.core_dialog()
+                self.run_bg(lambda: self.core.install(bundled), installed)
+            else:
+                self.core_dialog(auto_download=True)
+        self.run_bg(self.core.version, done)
 
     def _core_watch(self):
         """هر ثانیه: اگه هسته ناگهان مرده باشه -> kill-switch (فاز 6.6) + auto-restart با backoff."""
@@ -713,6 +745,17 @@
                               "url": GROUP_DEFAULTS["url"]})
         self.tstore.save()
 
+    @staticmethod
+    def natural_key(text):
+        """مرتب‌سازی اسم: بدون حساسیت به بزرگی حروف؛ عددها عددی (2 قبل از 10)."""
+        return [int(x) if i % 2 else x for i, x in enumerate(re.split(r"(\d+)", str(text).casefold()))]
+
+    def tunnel_sort_key(self, a):
+        """سبز (<500ms)، زرد (کندتر)، تست‌نشده، قرمز (قطع)؛ داخل هر رنگ بر اساس اسم."""
+        d = a.get("delay_ms") or 0
+        rank = (0 if d < 500 else 1) if d > 0 else (3 if a.get("last_test") else 2)
+        return rank, self.natural_key(a.get("name") or a.get("address") or "?")
+
     def tunnel_choices(self):
         """Default/Free/Manual، بعد Auto (اول)، بعد اکانت‌ها با delay کنار اسم (تست‌شده‌های سالم اول، بر اساس delay)."""
         self.ensure_auto_all()
@@ -721,16 +764,10 @@
         groups.sort(key=lambda g: g.get("id") != self.AUTO_ALL_ID)
         out += [(("\u2605 Best automatic" if g.get("id") == self.AUTO_ALL_ID else f"\u2605 Auto: {g.get('name')}")
                  + f"  [{str(g['id'])[:6]}]", group_ref(g)) for g in groups]
-        accs = list(self.tstore.data.get("accounts", []))
-
-        def key(a):
-            d = a.get("delay_ms") or 0
-            return (0, d) if d > 0 else (1, 0) if not a.get("last_test") else (2, 0)
-
-        for a in sorted(accs, key=key):
+        for a in sorted(self.tstore.data.get("accounts", []), key=self.tunnel_sort_key):
             d = a.get("delay_ms") or 0
             tag = f"  \u25CF {d} ms" if d > 0 else ("  \u2717 timeout" if a.get("last_test") else "")
-            out.append((f"VPN: {a['name'] or a['address']}{tag}  [{a['id'][:6]}]", a["id"]))
+            out.append((f"{a.get('name') or a.get('address') or '?'}{tag}  [{a['id'][:6]}]", a["id"]))
         return out
 
     def tunnel_is_advanced(self, ref):
@@ -738,35 +775,64 @@
         return ref == "manual" or (str(ref).startswith(GROUP_PREFIX) and ref != group_ref({"id": self.AUTO_ALL_ID}))
 
     def tunnel_choice_color(self, ref):
-        """سبز = تست سالم (delay>0)، قرمز = تست شکست‌خورده، None = تست‌نشده/Default/Free."""
+        """سبز = سریع (<500ms)، زرد = کندتر، قرمز = تست شکست‌خورده، None = تست‌نشده/Default/Free."""
         a = next((x for x in self.tstore.data.get("accounts", []) if x.get("id") == ref), None)
         if not a:
             return None
-        if (a.get("delay_ms") or 0) > 0:
-            return "#1a8f3c"
+        d = a.get("delay_ms") or 0
+        if d > 0:
+            return "#1a8f3c" if d < 500 else "#b8860b"
         return "#c0392b" if a.get("last_test") else None
 
     def add_tunnel_entries(self, menu, command_for, radio_var=None, skip=()):
-        """ورودی‌های تونل را با رنگ به منو اضافه می‌کند (برای منوی ردیف و Traffic)."""
-        adv = None
-        for label, ref in self.tunnel_choices():
-            if ref in skip:
-                continue
-            tgt = menu
-            if self.tunnel_is_advanced(ref):
-                if adv is None:
-                    adv = tk.Menu(menu, tearoff=0)
-                tgt = adv
+        """ورودی‌های تونل را با رنگ به منو اضافه می‌کند (برای منوی ردیف و Traffic)؛ اکانت‌ها زیرمنوی جدا برای هر اشتراک."""
+        data = self.tstore.data
+        accs = {a["id"]: a for a in data.get("accounts", [])}
+        subs = {x["id"]: x.get("name") for x in data.get("subs") or []}
+        current = radio_var.get() if radio_var is not None else None
+        adv, groups = None, {}
+
+        def add(tgt, label, ref):
             kw = {"foreground": c} if (c := self.tunnel_choice_color(ref)) else {}
             if radio_var is not None:
                 tgt.add_radiobutton(label=label, value=ref, variable=radio_var, command=command_for(ref), **kw)
             else:
                 tgt.add_command(label=label, command=command_for(ref), **kw)
+
+        for label, ref in self.tunnel_choices():
+            if ref in skip:
+                continue
+            a = accs.get(ref)
+            if a:
+                sid = a.get("sub_id")
+                title = subs.get(sid) or a.get("group") or ""
+                key = (sid if subs.get(sid) else title) if title else ""
+                groups.setdefault(key, (title, []))[1].append((label.rsplit("  [", 1)[0], ref))
+                continue
+            if self.tunnel_is_advanced(ref):
+                if adv is None:
+                    adv = tk.Menu(menu, tearoff=0)
+                add(adv, label, ref)
+            else:
+                add(menu, label, ref)
+        if groups:
+            menu.add_separator()
+        only_loose = list(groups) == [""]                      # بدون هیچ اشتراک: همان لیست تخت
+        for key, (title, items) in sorted(groups.items(), key=lambda g: (g[0] == "", self.natural_key(g[1][0]))):
+            sub = menu if only_loose else tk.Menu(menu, tearoff=0)
+            for label, ref in items:
+                add(sub, label, ref)
+            if not only_loose:
+                mark = "\u25CF " if any(ref == current for _l, ref in items) else ""
+                green = sum(self.tunnel_choice_color(ref) == "#1a8f3c" for _l, ref in items)      # MN6
+                menu.add_cascade(label=f"{mark}{title or fa_text('Other accounts')}  ({green}/{len(items)})", menu=sub)
         if adv is not None:
             menu.add_cascade(label="Advanced route...", menu=adv)
 
     def fill_tunnel_menu(self):
         self.tunnel_sub.delete(0, "end")
+        for w in self.tunnel_sub.winfo_children():             # زیرمنوهای دفعه‌ی قبل
+            w.destroy()
         self.add_tunnel_entries(self.tunnel_sub, lambda ref: self.set_row_tunnel, self.v_row_tunnel)
 
     def set_row_tunnel(self, pick=None):
@@ -882,6 +948,7 @@
             if self.core.running():
                 self.killswitch_engage(crash=False)      # در فاصله‌ی ری‌استارت نشت نکنه
                 self.core.stop()
+            self._user_off = False
             self.core.start(path, self.core.session, skip_check=True)
             self._tcfg = key
             self.killswitch_release()

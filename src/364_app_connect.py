@@ -6,9 +6,9 @@
     CONNECT_WAIT_TICKS = 600          # حداکثر انتظار برای پایان تست‌ها: 600 x 1s
 
     def connect_is_on(self):
-        """Connect فقط وقتی «روشن» است که خودش هسته را روشن کرده باشد و هسته هنوز زنده باشد."""
+        """«وصل» = هسته روشن است، از هر راهی که روشن شده باشد (Connect، اجرای برنامه‌ی تونلی، منوی Core)."""
         try:
-            return bool(getattr(self, "_connected", False)) and bool(self.core.running())
+            return bool(self.core.running())
         except Exception:
             return False
 
@@ -268,7 +268,7 @@
     def connect_start(self):
         if getattr(self, "_cx_busy", False):
             return
-        self._cx_busy = True
+        self._cx_busy, self._user_off = True, False
         self.connect_sync()
         self.log("connect: start")
         try:
@@ -276,7 +276,31 @@
         except Exception as e:                                    # هر خطای غیرمنتظره = پیام ساده، نه کرش
             self.connect_fail(fa_text('Connection failed ({0}).').format(type(e).__name__))
 
+    def connect_running_apps(self):
+        """اسم برنامه‌هایی که همین الان روی تونل در حال اجرا هستند."""
+        names = []
+        for iid in list(self.tunnel_live):
+            it = self.get(iid)
+            if it and (self.states.get(iid) == "running" or self.shared_exe_alive(iid)):
+                names.append(str(it.get("name") or "?"))
+        return names
+
     def connect_stop(self):
+        if self._core_busy:
+            return
+        # Guard/Block، System tunnel و System proxy هسته را خودشان دوباره روشن می‌کنند (guard_watch)؛ قطع کردن فقط یک وقفه‌ی نشت‌دار می‌شد
+        if self.guards_active() or self.tunnel_all_on() or self.sysproxy_ref():
+            messagebox.showinfo(
+                "Disconnect", fa_text('The connection stays on because System tunnel, System proxy or a program restriction is active. Turn them off first, then disconnect.'),
+                parent=self)
+            return
+        apps = self.connect_running_apps()
+        if apps:
+            shown = "\n".join(apps[:8]) + ("\n..." if len(apps) > 8 else "")
+            if not messagebox.askyesno(
+                    "Disconnect", fa_text('These programs are running on the tunnel:\n\n{0}\n\nIf you disconnect, they lose the VPN and their internet is blocked until you connect again or close them. Disconnect?').format(shown),
+                    icon="warning", default="no", parent=self):
+                return
         if self.lockdown_on():
             ans = messagebox.askyesnocancel(
                 "Disconnect",
@@ -286,7 +310,8 @@
             if ans and not self.lockdown_turn_off():
                 return
         self._connected = False
+        self._user_off = True                    # رصد ترافیک هسته را دوباره روشن نکند
         self.log("connect: stop")
-        self.core_action("Stop")
+        self.core_action("Stop", confirmed=True)
         self.after(1200, self.connect_sync)
         self.flash(fa_text('Disconnected.'), 5)

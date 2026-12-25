@@ -88,7 +88,7 @@
         bar = self.mini
         for w in self.mini_content.winfo_children():
             w.destroy()
-        self.mini_tiles = self.mini_strip = self._mini_tr_lbl = None
+        self.mini_tiles = self.mini_strip = None
         self._mini_cache, self._mini_n = {}, 0
         cfg = self.mini_conf()
         builders = {"programs": self.mini_tab_programs, "tunnel": self.mini_tab_tunnel,
@@ -99,7 +99,7 @@
             self.log(f"mini: tab {cfg['tab']} failed: {type(e).__name__}: {e}")
             for w in self.mini_content.winfo_children():
                 w.destroy()
-            self.mini_tiles = self.mini_strip = self._mini_tr_lbl = None
+            self.mini_tiles = self.mini_strip = None
             cfg["tab"] = "programs"
             self.mini_tab_programs(self.mini_content)
         self.mini_wd_bind_all()                           # U32: جای خالی نوار/تب = درگ پنجره (ایدمپوتنت)
@@ -127,12 +127,25 @@
         fill = "x" if vertical else "y"
         ctl = tk.Frame(parent, bg=th["bg"])
         ctl.pack(side=side, fill=fill)
-        self._mini_core_btn = self.mini_button(ctl, "Core" if vertical else "Core \u25be", self.mini_core_menu, width=9)
-        self._mini_ft_btn = self.mini_button(ctl, "Test" if vertical else "Full test", self.mini_full_test_toggle, width=10)      # V5: Stop هم همینجا
-        self._mini_ld_btn = self.mini_button(ctl, "Lock" if vertical else "Lockdown", self.mini_lockdown_toggle, width=13)
-        self.mini_button(ctl, "Net" if vertical else "Restore internet", lambda e: self.lockdown_turn_off())
-        self._mini_all_btn = self.mini_button(ctl, "All" if vertical else "System tunnel", self.mini_all_toggle, width=18)      # Q4 (P5)
-        self.mini_button(ctl, "Prx" if vertical else "System proxy \u25be", self.mini_sysproxy_menu)                  # Q4 (P6)
+        # U1: در نوار افقی دکمه‌ها دو ردیفه (سه ستون) چیده می‌شوند تا System tunnel و System proxy بریده نشوند
+        if vertical:
+            cols = [ctl, ctl, ctl]
+        else:
+            cols = [tk.Frame(ctl, bg=th["bg"]) for _ in range(3)]
+            for c in cols:
+                c.pack(side="left", fill="y")
+
+        def btn(col, text, cmd, width=None):
+            b = self.mini_button(cols[col], text, cmd, width=width)
+            if not vertical:
+                b.pack_configure(side="top", fill="x", expand=True)
+            return b
+        self._mini_core_btn = btn(0, "Core" if vertical else "Core \u25be", self.mini_core_menu, width=10)
+        self._mini_ft_btn = btn(0, "Test" if vertical else "Full test", self.mini_full_test_toggle, width=10)      # V5: Stop هم همینجا
+        self._mini_all_btn = btn(1, "All" if vertical else "System tunnel", self.mini_all_toggle, width=18)      # Q4 (P5)
+        self._mini_sp_btn = btn(1, "Prx" if vertical else "System proxy OFF \u25be", self.mini_sysproxy_menu, width=18)      # Q4 (P6)
+        self._mini_ld_btn = btn(2, "Lock" if vertical else "Lockdown", self.mini_lockdown_toggle, width=15)
+        btn(2, "Net" if vertical else "Restore internet", lambda e: self.lockdown_turn_off(), width=15)
         self.mini_strip = MiniStrip(parent, self, th, bar.edge, self.winfo_fpixels("1i"),
                                     lambda: self._mini_cache.get("items", []), 150,
                                     self.mini_chip_click, self.mini_chip_menu, self.mini_tip)
@@ -252,6 +265,9 @@
             on = bool(self.settings.get("tunnel_all"))                                  # Q4 (P5)
             self._mini_all_btn.configure(text=("All" if vertical else "System tunnel " + ("ON" if on else "OFF")),
                                          fg="#3ecf6a" if on else self.mini.theme["fg"])
+            sp = self.sysproxy_mode() != "off"                                          # U1: وضعیت System proxy
+            self._mini_sp_btn.configure(text=("Prx" if vertical else "System proxy " + ("ON" if sp else "OFF") + " \u25be"),
+                                        fg="#3ecf6a" if sp else self.mini.theme["fg"])
         except (tk.TclError, AttributeError):
             pass
 
@@ -288,6 +304,7 @@
     def mini_sysproxy_set(self):
         self.sysproxy_selected()
         self.mini_toast("System proxy: " + self.sysproxy_label())
+        self.mini_ctl_update_safe()
 
     def mini_acc_pick(self, ref):
         """اکانتِ چیپ را در جدول مخفی تب Tunnel انتخاب می‌کند تا متدهای acc_* روی همان کار کنند."""
@@ -384,19 +401,14 @@
         bar, th = self.mini, self.mini.theme
         vertical = bar.edge in ("left", "right")
         side = "top" if vertical else "left"
-        self._mini_tr_lbl = tk.Label(parent, text="", bg=th["bg"], fg=th["fg"], font=(ui_font_family(), 9),
-                                     justify="left", anchor="w", padx=8, pady=6 if vertical else 0,
-                                     width=8 if vertical else 28)      # X1: عرض ثابت تا عددهای حجم/سرعت آیکون‌های بلوک Traffic را نلغزاند
-        self._mini_tr_lbl.pack(side=side, fill="x" if vertical else "y")
         self.mini_strip = MiniStrip(parent, self, th, bar.edge, self.winfo_fpixels("1i"),
                                     lambda: self._mini_cache.get("items", []), 130,
                                     self.mini_tr_click, self.mini_tr_click, self.mini_tip)
         self.mini_strip.order_name = "traffic"
         self.mini_strip.pack(side=side, fill="both", expand=True)
 
-    def mini_app_icon(self, key, name):
-        """-> (PhotoImage 24px, آیکون واقعی پیدا شد؟)؛ تا آماده شدن آیکون، حرف اول رنگی."""
-        size = 24
+    def mini_app_icon(self, key, name, size=24):
+        """-> (PhotoImage size px, آیکون واقعی پیدا شد؟)؛ تا آماده شدن آیکون، حرف اول رنگی."""
         data = None
         if key != UNKNOWN_APP:
             try:
@@ -404,7 +416,7 @@
             except Exception:
                 data = None
         cache = self.__dict__.setdefault("_mini_imgs", {})
-        ck = (key, bool(data))
+        ck = (key, bool(data), size)
         img = cache.get(ck)
         if img is None:
             if len(cache) > 300:
@@ -420,17 +432,6 @@
         except Exception as e:
             self.log(f"mini: traffic rows failed: {type(e).__name__}")
             rows = []
-        sd, su = sum(r["sd"] for r in rows), sum(r["su"] for r in rows)
-        today = sum(r["today"] for r in rows)
-        vertical = self.mini.edge in ("left", "right")
-        text = (f"\u2193{fmt_bytes(sd)}\n\u2191{fmt_bytes(su)}" if vertical else
-                f"\u2193 {fmt_bytes(sd)}/s  \u2191 {fmt_bytes(su)}/s\nToday {fmt_bytes(today)}")
-        lbl = getattr(self, "_mini_tr_lbl", None)
-        if lbl is not None:
-            try:
-                lbl.configure(text=text)
-            except tk.TclError:
-                pass
         colors = {"Guarded": "#1a7f37", "Blocked": "#b42318", "Direct": "#9a6700"}
         act = [r for r in rows if r["sd"] + r["su"] >= 1 or r["conns"] or r["status"] in colors]
         act.sort(key=lambda r: (r["sd"] + r["su"], r["session"], r["today"]), reverse=True)      # فقط برای ترتیب ورود اولیه
