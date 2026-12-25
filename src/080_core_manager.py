@@ -2,6 +2,8 @@ class CoreManager:
     """نصب/اجرا/پایش هسته‌ی sing-box داخل sm_data\\core. start/stop/restart/download/install آهسته‌ان؛ توی thread پس‌زمینه صدا بزن.
     poll() و status() سریع و بدون قفل‌ان و برای تیک 1 ثانیه‌ای thread اصلی امنن."""
 
+    LOG_NAME = "core.log"
+
     def __init__(self, log=None, jobtr=None, cfg=None, fixed_ports=False):
         self.log = log or (lambda m: None)
         self.fixed_ports = fixed_ports                  # فقط هسته‌ی زنده پورت ثابت کاربر رو استفاده می‌کنه
@@ -22,6 +24,9 @@ class CoreManager:
         self._stopping = False
         self._ver = None            # (mtime, size, version)
         self._reader = None
+        self.xray = None            # فاز XR: XrayManager همراه (فقط برای هسته‌ی sing-box)
+        self._xray_busy = False
+        self._xray_next = 0.0
 
     # ---------- مسیرها / نسخه ----------
     def cfg(self, key):
@@ -35,7 +40,7 @@ class CoreManager:
         return os.path.isfile(self.exe_path())
 
     def wintun_present(self):
-        """فقط اطلاعاتی: wintun.dll کنار هسته. (zip رسمی 1.14.4 فقط sing-box.exe و libcronet.dll داره.)"""
+        """فقط اطلاعاتی: wintun.dll کنار هسته. (zip رسمی 1.14.11 فقط sing-box.exe و libcronet.dll داره.)"""
         return os.path.isfile(os.path.join(CORE_DIR, "wintun.dll"))
 
     def version(self, force=False):
@@ -279,12 +284,14 @@ class CoreManager:
                     raise CoreError("sing-box check rejected the config:\n" + out)
             self.state, self.last_error, self._stopping = "starting", "", False
             self.ring.clear()
+            self._start_xray(cfg_path)                      # اول Xray، بعد sing-box
             args = [self.exe_path(), "run", "-c", cfg_path, "-D", CORE_DIR]
             flags = (NO_WINDOW | 0x200) if IS_WIN else 0          # 0x200 = CREATE_NEW_PROCESS_GROUP
             try:
                 proc = subprocess.Popen(args, cwd=CORE_DIR, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                         stderr=subprocess.STDOUT, creationflags=flags)
             except OSError as e:
+                self._stop_xray()
                 self.state, self.last_error = "failed", str(e)
                 raise CoreError(f"cannot start sing-box: {e}")
             self.proc = proc
@@ -304,6 +311,7 @@ class CoreManager:
                     self._reader.join(2)
                     tail = self.log_tail(25)
                     self._release()
+                    self._stop_xray()
                     self.state, self.last_error = "failed", f"exit code {rc}"
                     raise CoreError(f"sing-box exited immediately (code {rc}):\n{tail}" + self._hint(tail))
                 try:
@@ -314,6 +322,7 @@ class CoreManager:
                         tail = self.log_tail(25)
                         self._kill(proc)
                         self._release()
+                        self._stop_xray()
                         self.state, self.last_error = "failed", "timeout"
                         raise CoreError("sing-box did not become ready in time:\n" + tail + self._hint(tail))
                     time.sleep(0.25)
@@ -333,7 +342,7 @@ class CoreManager:
         logf = None
         try:
             ensure_dir(LOGS_DIR)
-            path = os.path.join(LOGS_DIR, "core.log")
+            path = os.path.join(LOGS_DIR, self.LOG_NAME)
             try:
                 if os.path.exists(path) and os.path.getsize(path) > 1000000:
                     os.replace(path, path + ".old")
@@ -408,7 +417,53 @@ class CoreManager:
             if self._reader is not None:
                 self._reader.join(2)
             self._release()
+            self._stop_xray()                               # توقف برعکس: اول sing-box، بعد Xray
             self.state = "stopped"
+
+    # ---------- فاز XR: Xray همراه ----------
+    def _start_xray(self, cfg_path):
+        side = xray_sidecar(cfg_path)
+        if not os.path.isfile(side):
+            self._stop_xray()
+            return
+        if self.xray is None:
+            self.xray = XrayManager(log=self.log, jobtr=self.jobtr, cfg=self._cfg)
+        self.xray.stop()
+        try:
+            self.xray.start(side)
+        except CoreError as e:
+            self.state, self.last_error = "failed", "Xray failed"
+            raise CoreError(f"Xray: {e}")
+
+    def _stop_xray(self):
+        if self.xray is not None:
+            self.xray.stop()
+
+    def _watch_xray(self):
+        """اگر Xray بمیرد فقط خودش دوباره اجرا می‌شود؛ sing-box و TUN می‌مانند، پس برنامه‌های تونل‌شده نشت ندارند."""
+        x = self.xray
+        if x is None or self._xray_busy:
+            return
+        if x.poll() == "crashed":
+            self._xray_next = time.time() + x.backoff_s()
+        if x.state != "crashed" or time.time() < self._xray_next or not x.may_restart():
+            return
+        x.note_restart()
+        self._xray_busy = True
+        self._xray_next = time.time() + x.backoff_s()
+
+        def job():
+            try:
+                with self.op_lock:
+                    if self.state == "running" and not self._stopping:
+                        x.stop()
+                        x.start(x.cfg_path)
+            except CoreError as e:
+                x.state = "crashed"
+                self.log(f"xray: restart failed: {mask_secret(str(e))}")
+            finally:
+                self._xray_busy = False
+        threading.Thread(target=job, daemon=True).start()
 
     def restart(self, cfg_path=None):
         with self.op_lock:
@@ -434,6 +489,7 @@ class CoreManager:
         p = self.proc
         if p is None or self.state != "running" or self._stopping:
             return None
+        self._watch_xray()
         rc = p.poll()
         if rc is None:
             return None
@@ -462,6 +518,9 @@ class CoreManager:
         self.cleanup_old()
         if not IS_WIN and scanner is None:
             return 0
+        extra = 0
+        if type(self) is CoreManager:
+            extra = XrayManager(log=self.log).cleanup_orphans(scanner, kill_fn)
         try:
             scanner = scanner or ProcScanner()
             snap = scanner.snapshot()
@@ -484,7 +543,7 @@ class CoreManager:
                 self.log(f"core: killed orphan sing-box pid={pid}")
             except (OSError, subprocess.SubprocessError) as e:
                 self.log(f"core: cannot kill orphan pid={pid}: {e}")
-        return n
+        return n + extra
 
     def status(self):
         p = self.proc

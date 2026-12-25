@@ -181,6 +181,7 @@ class TunnelStore:
                     old = mine[k]
                     keep = {x: old[x] for x in ("id", "delay_ms", "ping_ms", "last_test", "speed_down", "speed_up", "exit_ip",
                                                 "country", "isp", "dns_info", "test_kind", "group", "notes", "geo")}
+                    keep["core"] = old.get("core", "auto")
                     old.update(a)
                     old.update(keep)
                     old["sub_id"] = sid

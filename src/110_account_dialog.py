@@ -191,7 +191,7 @@ class AccountDialog(tk.Toplevel):
             var = tk.StringVar()
             if kind == "combo":
                 w = ttk.Combobox(f, textvariable=var, values=list(values),
-                                 state="readonly" if key in ("protocol", "network", "tls") else "normal")
+                                 state="readonly" if key in ("protocol", "network", "tls", "core") else "normal")
             else:
                 w = EditEntry(f, var, show="•" if secret else "")
         w.grid(row=r, column=1, sticky="ew", pady=3)
@@ -220,7 +220,7 @@ class AccountDialog(tk.Toplevel):
                  "hysteria2": fa_text('Hysteria2/TUIC run over QUIC and TLS is required.'),
                  "tuic": fa_text('Hysteria2/TUIC run over QUIC and TLS is required.'),
                  "socks": fa_text('SOCKS5: no transport or TLS.'), "http": fa_text('HTTP proxy: plain TCP or TLS (https) only.')}
-        self.tr_note.config(text=notes.get(p, fa_text('xhttp and kcp are not supported by the official sing-box core (you get a clear error at run time).')))
+        self.tr_note.config(text=notes.get(p, fa_text('xhttp, kcp and VLESS encryption run with the Xray core (Tunnel tab > Core).')))
         self._preview()
 
     def _on_protocol(self, initial=False):
@@ -397,6 +397,34 @@ def test_fail_text(exc):
         msg = str(exc).lower()
         return "Timeout" if ("timeout" in msg or "503" in msg or "504" in msg or "deadline" in msg) else "Failed"
     return "Failed"
+
+
+def fail_detail(exc, ring=(), tag="", reality=False):
+    """فاز XR: علت واقعی شکست تست -> (برچسب ستون Status, آخرین خط خطای همان اکانت از لاگ هسته).
+    sing-box تگ اکانت را روی خط خطا می‌گذارد؛ Xray فقط شماره‌ی نشست را، پس نشست‌ها هم دنبال می‌شوند."""
+    ids, line = set(), ""
+    mark = f"[{tag}]" if tag else None
+    for ln in list(ring):
+        m = re.search(r"\[(\d{4,})[ \]]", ln)
+        if mark and mark in ln and m:
+            ids.add(m.group(1))
+        if ((mark and mark in ln) or (m and m.group(1) in ids)) and re.search(r"(?i)error|fail|reject|invalid|x509", ln):
+            line = ln
+    line = mask_secret(line)[-300:]
+    if isinstance(exc, UnsupportedAccount):
+        return ("Xray core needed" if str(exc) == fa_text(XRAY_NEEDED_TEXT) else "Unsupported"), str(exc)
+    t = f"{exc} {line}".lower()
+    for label, words in (("Reality failed", ("reality verification", "reality: ")),
+                         ("Refused", ("connection refused", "actively refused")),
+                         ("DNS error", ("no such host", "lookup ")),
+                         ("Reality failed" if reality else "TLS error", ("x509", "certificate", "tls: ", "handshake")),
+                         ("Auth failed", ("authentication", "invalid user", "unauthorized")),
+                         ("Timeout", ("timeout", "timed out", "deadline", "503", "504"))):
+        if any(w in t for w in words):
+            return label, line
+    if isinstance(exc, CoreError) and "xray" in str(exc).lower():
+        return "Core error", line or mask_secret(str(exc))[-300:]
+    return test_fail_text(exc), line
 
 
 def apply_test_result(a, kind, ms, now=None):

@@ -74,6 +74,8 @@
             menu.add_command(label="(no tags yet - use Tags...)", state="disabled")
 
     def cd_sec(self, it):
+        if it.get("no_cooldown"):
+            return 0.0
         return float(it.get("cooldown_h") or COOLDOWN_HOURS) * 3600
 
     def cooldown_left(self, it):
@@ -294,8 +296,9 @@
             self.tray_notify("notify_exit", "Program closed", it["name"])
             self.auto_on_exit(it)
             if self.o_autocd.get():
-                it["cooldown_until"] = now + self.cd_sec(it)
-                it["cooldown_total"] = self.cd_sec(it)
+                cd = self.cd_sec(it)
+                it["cooldown_until"] = now + cd if cd else 0
+                it["cooldown_total"] = cd
         left = it["cooldown_until"] - now
         if it["cooldown_until"] and left <= 0:
             it["cooldown_until"] = 0
@@ -405,12 +408,15 @@
     # ---------- drag & drop (جابه‌جا کردن ردیف‌ها) ----------
     def dnd_press(self, e):
         self.close_editor(True)
+        self.rename_cancel()
         self._dnd = None
         if self.tree.identify_region(e.x, e.y) not in ("cell", "tree"):
             return
         iid = self.tree.identify_row(e.y)
         if iid:
-            self._dnd = {"iid": iid, "y0": e.y, "on": False}
+            # U7: انتخابِ قبل از این کلیک (بایندینگ ویجت پیش از بایندینگ کلاس Treeview اجرا می‌شود)
+            was = self.tree.selection() == (iid,) and not e.state & 0x5
+            self._dnd = {"iid": iid, "y0": e.y, "on": False, "was": was}
 
     def dnd_slot(self, y):
         """(جای درج بین بچه‌های فعلی، y پیکسلی خط نشانگر)"""
@@ -459,6 +465,9 @@
         if not d:
             return None
         if not d["on"]:                     # درگ نبود، کلیک ساده‌ست
+            if d.get("was") and self.tree.identify_row(e.y) == d["iid"] and self.col_name_at(e.x) == "name":
+                iid = d["iid"]
+                self.rename_later(iid, lambda: self.edit_cell(iid, "name"))
             self.cell_click(e, d["iid"])
             return None
         slot, _ = self.dnd_slot(e.y)
@@ -530,7 +539,25 @@
                 self.clipboard_append(txt)
                 self.flash(fa_text('{0} copied: {1}').format(COL_TITLES[col], txt))
 
+    # ---------- U7: تغییر نام با کلیک روی نامِ ردیف انتخاب‌شده (مثل ویندوز) ----------
+    def rename_later(self, iid, open_editor):
+        """با مکثِ دابل‌کلیک؛ دابل‌کلیک یا کلیک بعدی آن را لغو می‌کند."""
+        self.rename_cancel()
+
+        def go():
+            self._rename_job = None
+            if self.tree.selection() == (iid,) and self.focus_displayof() is not None:
+                open_editor()
+        self._rename_job = self.after(550, go)
+
+    def rename_cancel(self):
+        job = getattr(self, "_rename_job", None)
+        self._rename_job = None
+        if job:
+            self.after_cancel(job)
+
     def on_double(self, e):
+        self.rename_cancel()
         self.close_editor(True)
         region = self.tree.identify_region(e.x, e.y)
         if region not in ("cell", "tree"):
@@ -577,11 +604,17 @@
             init = fmt(now - it["run_start"]) if it["run_start"] else "0:00:00"
         elif col == "cooldown":
             init = fmt(self.cooldown_left(it))
+        elif col == "name":
+            init = it.get("name", "")
         else:
             init = it.get("notes", "")
+        self.cell_editor(self.tree, iid, col, init, bb)
+
+    def cell_editor(self, parent, iid, col, init, bb):
+        """کادر ویرایش درجا (جدول یا نمای آیکون): Enter = ثبت، Esc = لغو."""
         x, y, w, h = bb
         var = tk.StringVar(value=init)
-        ed = EditEntry(self.tree, var)
+        ed = EditEntry(parent, var)
         ed.place(x=x, y=y, width=w, height=h)
         ed.update_idletasks()
         ed.focus_force()
@@ -595,7 +628,7 @@
             self._editor_done = None
             val = var.get()
             ed.destroy()
-            self.tree.focus_set()
+            parent.focus_set()
             if apply:
                 self.commit_cell(iid, col, val)
 
@@ -618,6 +651,13 @@
             self.save_soon()
             return
         txt = val.strip()
+        if col == "name":                                   # U7
+            if txt and txt != it["name"]:
+                it["name"] = txt
+                self.tree.set(iid, "name", txt)
+                self.save()
+                self.view_refresh()
+            return
         secs = parse_duration(txt) if txt else None
         if txt and secs is None:
             self.flash(fa_text('Invalid time (e.g. 1:30:00 or 90 or 1h30m)'))
@@ -803,6 +843,9 @@
         it = self.get(iid)
         self.v_row_proxy.set(it.get("proxy", "") if it else "")
         self.v_row_tunnel.set(it.get("tunnel", "") if it else "")
+        running = [self.states.get(i["id"]) == "running" for i in self.selected_items()]      # MN3 (0 = Start, 1 = Kill)
+        self.row_menu.entryconfigure(0, state="disabled" if running and all(running) else "normal")
+        self.row_menu.entryconfigure(1, state="normal" if any(running) else "disabled")
         self.row_menu.tk_popup(x, y)
 
     def copy_field(self, field):
@@ -896,6 +939,8 @@
             new["adv"] = dict(it["adv"])
         if it.get("cooldown_h"):
             new["cooldown_h"] = it["cooldown_h"]
+        if it.get("no_cooldown"):
+            new["no_cooldown"] = True
         self.items.insert(self.items.index(it) + 1, new)
         self.save()
         self.refresh_tree(select=new["id"])

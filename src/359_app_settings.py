@@ -171,13 +171,33 @@
         ttk.Checkbutton(lf, text="Minimize button opens Mini", variable=mm,
                         command=lambda: (self.settings.__setitem__("mini_on_minimize", bool(mm.get())), self.save_soon())
                         ).pack(anchor="w")
-        for key, label in (("close_to_tray", "Close button hides to tray"), ("close_ask", "Ask when closing"), ("notify_cooldown", "Notify: cooldown finished"),
+        for key, label in (("notify_cooldown", "Notify: cooldown finished"),
                            ("notify_exit", "Notify: program closed by itself"), ("notify_tunnel", "Notify: tunnel down"),
                            ("notify_info", "Show info messages (merged)")):
             var = self.o_tray[key]
             ttk.Checkbutton(lf, text=label, variable=var,
                             command=lambda k=key, v=var: (self.settings.__setitem__(k, bool(v.get())), self.save_soon())
                             ).pack(anchor="w")
+
+        lf = self.settings_box(f, "When adding a program")
+        for key, label in (("ask_tunnel_add", "Ask whether to use the tunnel"), ("ask_cooldown_add", "Ask whether to have a cooldown")):
+            av = tk.BooleanVar(value=bool(self.settings.get(key, True)))
+            ttk.Checkbutton(lf, text=label, variable=av,
+                            command=lambda k=key, v=av: (self.settings.__setitem__(k, bool(v.get())), self.save_soon())
+                            ).pack(anchor="w")
+        self.settings_hint(lf, fa_text('Unchecked: no question; the program uses the default route and the default cooldown.'))
+
+        lf = self.settings_box(f, "When closing the window")                                # U6
+        cur = ("tray" if self.settings.get("close_to_tray") else "ask" if self.settings.get("close_ask") else "exit")
+        close_var = tk.StringVar(value=cur)
+
+        def set_close():
+            for key, value in (("close_to_tray", close_var.get() == "tray"), ("close_ask", close_var.get() == "ask")):
+                self.settings[key] = value
+                self.o_tray[key].set(value)
+            self.save_soon()
+        for code, name in (("ask", "Ask every time"), ("tray", "Hide to tray"), ("exit", "Exit the program")):
+            ttk.Radiobutton(lf, text=name, value=code, variable=close_var, command=set_close).pack(anchor="w")
 
         lf = self.settings_box(f, "Appearance")
         row = ttk.Frame(lf)

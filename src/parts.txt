@@ -7,6 +7,8 @@
 070_clash_traffic.py
 080_core_manager.py
 090_outbounds.py
+095_xray_config.py
+096_xray_manager.py
 100_singbox_config.py
 110_account_dialog.py
 120_tests_diag.py

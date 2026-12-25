@@ -160,7 +160,7 @@
         row = ttk.Frame(frm)
         row.pack(fill="x", pady=(10, 0))
         for label, fn in (("Add program...", self.add_files_dialog), ("Installed programs", self.add_installed_dialog),
-                          ("Add shortcut...", self.special_dialog), ("Advanced add...", self.add_item)):
+                          ("Add shortcut...", self.special_dialog)):      # U5: Advanced add داخل همین دیالوگ
             ttk.Button(row, text=label, command=lambda f=fn: then(f)).pack(side="left", padx=3)
 
         def dropped(files):

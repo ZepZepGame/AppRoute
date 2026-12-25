@@ -187,6 +187,60 @@
             dlg.destroy()
             self.core_settings_apply(new)
 
+        # فاز XR: هسته‌ی دوم (Xray)
+        xm = XrayManager(log=self.log, cfg=self.core_cfg)
+        xf = ttk.Frame(frm)
+        xf.grid(row=r, column=0, columnspan=2, sticky="w", pady=(10, 0))
+        r += 1
+        xlbl = ttk.Label(xf, wraplength=560, justify="left")
+        xlbl.pack(anchor="w")
+
+        def xray_info():
+            xlbl.config(text=fa_text('Xray core: {0}    Tested version: {1}').format(
+                xm.version(True) or fa_text('— (not installed)'), XRAY_PINNED_VERSION))
+        xray_info()
+
+        def xray_install(path):
+            if self.core.running():
+                status.config(text=fa_text('Stop the core first, then install.'))
+                return
+            if self.tcore:
+                self.tcore.stop()
+            status.config(text=fa_text('Installing...'))
+
+            def then(ver):
+                status.config(text=fa_text('Installed: {0}').format(ver))
+                xray_info()
+            task(lambda: xm.install(path), then)
+
+        def xray_fetch():
+            mirror = vs["mirror"].get().strip()
+            if mirror and not mirror.lower().startswith("https://"):
+                status.config(text=fa_text('mirror must start with https://.'))
+                return
+            self.core_cfg_set(mirror=mirror)
+            status.config(text=fa_text('Getting version info...'))
+
+            def confirm(info):
+                check = info["sha256_source"] if info["sha256"] else fa_text('Not verified (no sha256 available!)')
+                if not messagebox.askyesno("Download core", fa_text('{0}\n\nsha256: {1}{2}\n\nDownload and install?').format(info['url'], check, ""),
+                                           parent=dlg):
+                    status.config(text="")
+                    return
+                task(lambda: xm.download(info, confirmed=True, progress=progress, cancel=cancel),
+                     lambda res: xray_install(res[0]))
+            task(xm.release_info, confirm)
+
+        def xray_manual():
+            path = filedialog.askopenfilename(parent=dlg, filetypes=[("Xray zip/exe", "*.zip *.exe"), ("All", "*.*")])
+            if path:
+                xray_install(path)
+
+        xb = ttk.Frame(xf)
+        xb.pack(anchor="w", pady=(4, 0))
+        for text, cmd in (("Download Xray", xray_fetch), ("Select Xray zip/exe...", xray_manual)):
+            ttk.Button(xb, text=text, command=lambda c=cmd: None if busy[0] else c()).pack(side="left", padx=(0, 4))
+
         end = ttk.Frame(frm)
         end.grid(row=r, column=0, columnspan=2, sticky="e", pady=(10, 0))
         ttk.Button(end, text="Cancel", command=close).pack(side="right", padx=(6, 0))
@@ -205,15 +259,17 @@
         if auto_download:                       # 9A.5: از پیام «هسته نصب نیست» اومده؛ همون Download tested
             dlg.after(250, fetch)
 
-    def core_action(self, what):
+    def core_action(self, what, confirmed=False):
         """دکمه‌های Start/Stop/Restart؛ کار کند توی thread. برنامه‌های تونل‌شده‌ی در حال اجرا محافظت می‌شن (D9)."""
         if self._core_busy:
             return
         if what != "Start" and self.tunnel_live:
-            if not messagebox.askyesno("Tunnel", fa_text('Tunneled programs are running. Continue?'), parent=self):
+            if not confirmed and not messagebox.askyesno("Tunnel", fa_text('Tunneled programs are running. Continue?'), parent=self):
                 return
             self.killswitch_engage(crash=False)
         path = None
+        if what != "Stop":
+            self._user_off = False
         if what == "Start":
             try:
                 if self.tunnel_live or self.lockdown_on():
@@ -248,6 +304,9 @@
         W4: وقتی آن تب باز نیست ولی Mini فعاله، فقط داده‌ی سرعت (tdash_feed) برای سرعت‌سنج ثابت Mini تازه نگه داشته می‌شود؛
         هیچ تایمر/درخواست جدایی اضافه نمی‌شود (همان poll موجود Clash API)."""
         try:
+            if self.core.running() != getattr(self, "_cx_run", None):      # برچسب Connect/Disconnect فوری عوض شود
+                self._cx_run = self.core.running()
+                self.connect_sync()
             on_tab = self.current_tab() == "tunnel"
             if on_tab:
                 run = self.core.running()

@@ -115,6 +115,8 @@
         """رصد ترافیک (تب Traffic): هسته/TUN باید روشن باشد تا ترافیک برنامه‌های Free هم شمرده شود."""
         if self.sysproxy_ref():                    # P6: System proxy هسته روشن می‌خواد (mixed-in)
             return True
+        if getattr(self, "_user_off", False):      # کاربر Disconnect زده: فقط برای رصد دوباره روشن نشود
+            return False
         if not self.settings.get("traffic_monitor", True) or not self.admin or self.engine() != "builtin":
             return False
         return any(self.states.get(it["id"]) == "running" for it in self.items)
@@ -372,9 +374,54 @@
         ttk.Button(bar, text="Cancel", command=dlg.destroy).pack(side="left", padx=2)
 
     # --- تب Traffic (N2) ---
-    TR_COLS = (("name", "Name", 150), ("status", "Status", 70), ("route", "Route", 140), ("speed", "Speed ↓/↑", 130),
-               ("session", "Session", 80), ("today", "Today", 80), ("month", "Month", 80), ("total", "Total", 85),
-               ("lan", "LAN total", 80), ("last", "Last", 80), ("path", "Path", 320))
+    TR_COLS = (("path", "Path", 420), ("status", "Status", 70), ("session", "Session", 80), ("today", "Today", 80),
+               ("month", "Month", 80), ("total", "Total", 85), ("lan", "LAN total", 80), ("last", "Last", 80),
+               ("speed", "Speed ↓/↑", 130), ("route", "Route", 140), ("name", "Name", 150))
+    FA_UI.setdefault("All internet", "کل اینترنت")
+    FA_UI.setdefault("Local network", "شبکه‌ی محلی")
+    FA_UI.setdefault("Direct (without VPN)", "مستقیم (بدون فیلترشکن)")
+    FA_UI.setdefault("Usage is counted only while the core is on; very short connections may be slightly under-counted.",
+                     "مصرف فقط وقتی هسته روشن است شمرده می‌شود؛ اتصال‌های خیلی کوتاه ممکن است کمی کمتر حساب شوند.")
+
+    TR_SUM_COLS = (("dest", "Route", 260), ("today", "Today", 110), ("month", "Month", 110), ("total", "Total", 110))
+
+    def traffic_report_rows(self):
+        """جدول کوچک پایین تب Traffic: کل اینترنت، هر مسیر (پرمصرف‌ترین اول) و شبکه‌ی محلی.
+        متن و عدد در خانه‌های جدا هستند تا در فارسی ترتیب‌شان به هم نریزد."""
+        sa, so = self._tr_sum, self._tr_out
+
+        def row(name, entries, scope="net"):
+            return (name,) + tuple(fmt_bytes(sum(sum(e[scope][p]) for e in entries)) for p in ("today", "month", "total"))
+
+        rows = [row(fa_text("All internet"), sa.values())]
+        for o, e in sorted(so.items(), key=lambda kv: -sum(kv[1]["net"]["total"])):
+            if sum(e["net"]["total"]):
+                name = fa_text("Direct (without VPN)") if o == "direct" else fa_text(self.out_label(o))
+                rows.append(row(name, [e]))
+        rows.append(row(fa_text("Local network"), sa.values(), "lan"))
+        return rows
+
+    def traffic_report_show(self):
+        rows, box = self.traffic_report_rows(), self.tr_tot
+        if rows == getattr(box, "_rows", None):          # بدون تغییر: جای اسکرول به هم نخورد
+            return
+        top = box.yview()[0]
+        box.delete(*box.get_children())
+        for r in rows:
+            box.insert("", "end", values=r)
+        box.update_idletasks()
+        box.yview_moveto(top)
+        box._rows = rows
+
+    def traffic_fit_path(self, paths):
+        """ستون مسیر تا اندازه‌ی بلندترین مسیر پهن می‌شود (فقط وقتی مسیر بلندتری بیاید) تا اسم exe بریده نشود."""
+        from tkinter import font as tkfont
+        longest = max(paths, key=len, default="")
+        width = min(760, tkfont.nametofont("TkDefaultFont").measure(longest) + 24)
+        if width > max(420, getattr(self, "_tr_pathw", 0)):
+            self._tr_pathw = width
+            self.tr_tree.column("path", width=width)
+
 
     def build_traffic_tab(self, parent):
         self._tr_sum, self._tr_out, self._tr_t, self._tr_busy = {}, {}, 0.0, False
@@ -387,7 +434,7 @@
         ttk.Entry(g1, textvariable=self.tr_q, width=22).pack(side="left", padx=4)
         self.tr_q.trace_add("write", lambda *_: self.traffic_redraw())
         cb = ttk.Combobox(g2, textvariable=self.tr_f, state="readonly", width=12,
-                          values=("All", "Active now", "Guarded", "Direct", "Free", "Blocked"))
+                          values=("All", "Active now", "Guarded", "Free", "Blocked"))
         cb.pack(side="left")
         cb.bind("<<ComboboxSelected>>", lambda e: self.traffic_redraw())
         b1 = ttk.Button(g3, text="Restrict to VPN...")
@@ -402,16 +449,24 @@
         mb_more["menu"] = mm = tk.Menu(mb_more, tearoff=0)
         mm.add_command(label="Limits...", command=self.limits_dialog)
         mb_more.pack(side="left", padx=2)
-        self.tr_tot = ttk.Label(parent, anchor="w", justify="left", wraplength=950)
-        self.tr_tot.pack(side="bottom", fill="x", padx=8, pady=(0, 4))
-        ttk.Label(parent, anchor="w", justify="left", wraplength=950, foreground="#666666",
-                  text=fa_text('Every program passing through the core/TUN is here (even if not in the Programs list). Usage is counted only while the core is on, and very short connections may be slightly under-counted. LAN is counted separately.')).pack(side="bottom", fill="x", padx=8)
+        foot = ttk.Frame(parent)                                   # گزارش سه‌خطیِ اسکرول‌پذیر
+        foot.pack(side="bottom", fill="x", padx=8, pady=(0, 6))
+        self.tr_tot = ttk.Treeview(foot, columns=[c[0] for c in self.TR_SUM_COLS], show="headings", height=3,
+                                   selectmode="none")
+        for c, t, w in self.TR_SUM_COLS:
+            self.tr_tot.heading(c, text=t, anchor="w")
+            self.tr_tot.column(c, width=w, anchor="w", stretch=(c == "dest"))
+        self.tip(self.tr_tot, fa_text("Usage is counted only while the core is on; very short connections may be slightly under-counted."))
+        sb = ttk.Scrollbar(foot, orient="vertical", command=self.tr_tot.yview)
+        self.tr_tot.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        self.tr_tot.pack(side="left", fill="x", expand=True)
         wrap = ttk.Frame(parent)
         wrap.pack(fill="both", expand=True, padx=8, pady=4)
         self.tr_tree = tv = ttk.Treeview(wrap, columns=[c[0] for c in self.TR_COLS], show="headings", selectmode="extended")
         for c, t, w in self.TR_COLS:
             tv.heading(c, text=t, command=lambda cc=c: self.tr_sort_by(cc))
-            tv.column(c, width=w, anchor="w", stretch=(c == "path"))
+            tv.column(c, width=w, anchor="w", stretch=False)
         vs = ttk.Scrollbar(wrap, orient="vertical", command=tv.yview)
         hs = ttk.Scrollbar(wrap, orient="horizontal", command=tv.xview)
         tv.configure(yscrollcommand=vs.set, xscrollcommand=hs.set)
@@ -475,7 +530,8 @@
         rows, today = self.traffic_rows()
         q, f = self.tr_q.get().strip().lower(), self.tr_f.get()
         rows = [r for r in rows if (not q or q in r["name"].lower() or q in r["path"])
-                and (f == "All" or (f == "Active now" and r["conns"]) or f == r["status"])]
+                and (f == "All" or (f == "Active now" and r["conns"]) or f == r["status"]
+                     or (f == "Free" and r["status"] == "Direct"))]        # «Direct» زیر Free دیده می‌شود
         col, desc = self._tr_sort
         kf = {"name": lambda r: r["name"].lower(), "status": lambda r: r["status"], "route": lambda r: r["route"],
               "speed": lambda r: r["sd"] + r["su"], "path": lambda r: r["path"]}.get(col, lambda r: r[col])
@@ -490,8 +546,9 @@
                 last = time.strftime("%H:%M:%S" if time.strftime("%Y-%m-%d", time.localtime(r["last"])) == today else "%m-%d %H:%M",
                                      time.localtime(r["last"]))
             sp = f"↓{fmt_bytes(r['sd'])}/s ↑{fmt_bytes(r['su'])}/s" if r["sd"] + r["su"] >= 1 else ""
-            vals = (r["name"], fa_text(r["status"]), fa_text(r["route"]), sp, fmt_bytes(r["session"]), fmt_bytes(r["today"]),
-                    fmt_bytes(r["month"]), fmt_bytes(r["total"]), fmt_bytes(r["lan"]), last, r["path"])
+            cells = {"path": r["path"] or r["name"], "status": fa_text(r["status"]), "route": fa_text(r["route"]),
+                     "speed": sp, "last": last, "name": r["name"]}
+            vals = tuple(cells[c] if c in cells else fmt_bytes(r[c]) for c, _t, _w in self.TR_COLS)
             if iid in old:
                 tv.item(iid, values=vals, tags=(r["status"],))
             else:
@@ -506,13 +563,8 @@
         else:
             self.tr_empty.configure(text=traffic_empty_text(bool(q) or f != "All", self.core.running()))
             self.tr_empty.place(relx=0.5, rely=0.45, anchor="center")
-        sa, so = self._tr_sum, self._tr_out
-        tot = [sum(sum(e["net"][p]) for e in sa.values()) for p in ("today", "month", "total")]
-        lan = sum(sum(e["lan"]["total"]) for e in sa.values())
-        by = "   |   ".join(f"{self.out_label(o)}: {fmt_bytes(sum(e['net']['today']))} today / {fmt_bytes(sum(e['net']['total']))} total"
-                            for o, e in sorted(so.items()) if sum(e["net"]["total"]))
-        self.tr_tot.configure(text=f"Internet: today {fmt_bytes(tot[0])}  |  month {fmt_bytes(tot[1])}  |  total {fmt_bytes(tot[2])}"
-                                   f"      LAN total {fmt_bytes(lan)}" + (f"\nBy route — {by}" if by else ""))
+        self.traffic_fit_path([r["path"] for r in rows])
+        self.traffic_report_show()
 
     def traffic_tick(self):
         try:

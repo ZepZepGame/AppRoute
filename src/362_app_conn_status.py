@@ -180,7 +180,6 @@
                     if getattr(c, "_bg", None) != bg:               # فقط هنگام تغییر؛ تنظیم مدام = رسم دوباره‌ی Label روی تصویر
                         c._bg = bg
                         c.configure(bg=bg)
-                        w.configure(foreground=bg)                  # نویسه‌ی متنی فقط جا نگه می‌دارد
                 self.conn_draw(c, state, k, jit)
                 seen = seen or bool(w.winfo_viewable())
             except tk.TclError:
@@ -192,8 +191,9 @@
             return w
         c = getattr(w, "_beat", None)
         if c is None or not c.winfo_exists():
-            size = int(round(22 * max(1.0, w.winfo_fpixels("1i") / 96.0)))
-            w.configure(text="\u25cf", width=3, font=("Segoe UI Symbol", 14), anchor="center")
+            size = int(round(44 * max(1.0, w.winfo_fpixels("1i") / 96.0)))        # U8: دو برابر
+            w._blank = tk.PhotoImage(master=w, width=size, height=size)          # جای دقیق Canvas داخل برچسب
+            w.configure(text="", image=w._blank, width="", anchor="center")
             c = tk.Canvas(w, width=size, height=size, highlightthickness=0, bd=0, cursor="hand2")
             c.place(relx=0.5, rely=0.5, anchor="center")
             c.bindtags((str(w),) + c.bindtags())                  # کلیک و tooltip همان برچسب
@@ -205,15 +205,26 @@
         width, height = c.winfo_width(), c.winfo_height()
         x = (width if width > 1 else size) / 2.0 + jit
         y = (height if height > 1 else size) / 2.0
-        small, big = (27, 30) if size >= 30 else (18, 20)          # تپش = جابه‌جایی بین دو اندازه‌ی آماده
+        small, big = (54, 60) if size >= 60 else (36, 40)          # تپش = جابه‌جایی بین دو اندازه‌ی آماده (بدون زوم)
         name = f"{state}{big if k >= 0.86 else small}"
         if not c.find_withtag("beat"):                              # یک آیتم ثابت؛ بدون پاک و ساخت مدام
-            c.create_image(x, y, image=img_asset(c, name), tags="beat")
+            c.create_image(x, y, image=self.conn_img(c, name), tags="beat")
             c._shown = (name, x, y)
         elif c._shown != (name, x, y):
             c.coords("beat", x, y)
-            c.itemconfigure("beat", image=img_asset(c, name))
+            c.itemconfigure("beat", image=self.conn_img(c, name))
             c._shown = (name, x, y)
+
+    def conn_img(self, c, name):
+        """تصویر نشانگر در اندازه‌ی واقعی؛ اگر 198 قدیمی باشد همان زوم دو برابر قبلی."""
+        if name in IMG_DATA:
+            return img_asset(c, name)
+        cache = self.__dict__.setdefault("_conn_imgs", {})
+        img = cache.get(name)
+        if img is None:
+            state = name.rstrip("0123456789")
+            img = cache[name] = img_asset(c, f"{state}{int(name[len(state):]) // 2}").zoom(2)
+        return img
 
     def conn_click(self, mini=False):
         st = self.conn_state()

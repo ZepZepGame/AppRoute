@@ -668,8 +668,8 @@
             stopped = i < len(steps)
             with self.tstore.lock:
                 accs = [a for a in (self.tstore.get_account(x) for x in ft["ids"]) if a]
-                ok = sum(1 for a in accs if (a.get("delay_ms") or 0) > 0)
-                dead = sum(1 for a in accs if is_dead(a))
+                ok = sum(1 for a in accs if (a.get("delay_ms") or 0) > 0 and a.get("test_kind") != "tcp")
+                dead = len(accs) - ok                     # فقط TCP ping موفق = سالم حساب نمی‌شود
             took = int(time.time() - ft["t0"])
             if stopped:
                 msg = f"Full test stopped at step {i + 1}/{len(steps)} ({ft['names'][i]}) · OK {ok} · Dead {dead} · {took}s"
@@ -743,11 +743,34 @@
         with self.tstore.lock:
             a = self.tstore.get_account(aid)
             if a is not None:
+                ready = os.path.isfile(xray_exe_path())
+                if kind == "real":                                    # 7.4: هسته‌ی استفاده‌شده
+                    try:
+                        used = resolve_core(a, ready)
+                    except UnsupportedAccount:
+                        used = ""
+                    if good and used != a.get("core_used", ""):
+                        a["health_hist"] = []          # شکست‌های قبلی مال هسته‌ی دیگر بود؛ «ناپایدار» حساب نشود
+                        a["core_used"] = used
+                hist = list(a.get("health_hist") or [])
                 apply_test_result(a, kind, val if good else 0)
+                if not good and isinstance(val, UnsupportedAccount):
+                    a["health_hist"] = hist            # تست اصلا اجرا نشده
                 if good:
                     self.acc_msg.pop(aid, None)
                 else:
-                    self.acc_msg[aid] = test_fail_text(val)
+                    self.acc_msg[aid], detail = self.fail_info(aid, val)
+                    if kind == "real":
+                        self.log(f"delay test failed ({a['name']}): {detail}")
+                        if aid in self.__dict__.get("_flipping", ()):      # 7.3: هسته‌ی دوم هم جواب نداد
+                            a.pop("core_learned", None)
+                        else:
+                            other = core_flip(a, ready, detail)
+                            if other:
+                                a["core_learned"] = other
+                                a["health_hist"] = hist        # تلاش اول در سابقه‌ی سلامت حساب نمی‌شود
+                                self.__dict__.setdefault("_flip_queue", []).append(aid)
+                                self.log(f"delay test failed ({a['name']}): retrying once with {other}")
         st["done"] = st.get("done", 0) + 1
         st["ok" if good else "bad"] = st.get("ok" if good else "bad", 0) + 1
         self.test_bar["value"] = st["done"]
@@ -768,6 +791,8 @@
         self._tcore_last = time.time()
         self.after(int(self.test_cfg("test_core_idle_s")) * 1000 + 500, self.tcore_idle_check)
         st = self._test_stat
+        flip = self.__dict__.pop("_flip_queue", [])
+        self._flipping = set()
         if not ok:
             self.log(f"test failed: {type(res).__name__}: {mask_secret(str(res))}")
             self.test_bar["value"] = 0
@@ -780,6 +805,15 @@
         best = fastest_account(self.acc_selected(True))
         tail = f" · fastest {best['delay_ms']} ms ({best['name']})" if best else ""
         self.acc_done(f"{'Cancelled' if cancelled else 'Done'}: {st['done']}/{st['n']} · OK {st['ok']} · Dead {st['bad']}{extra}{tail}")
+        if flip:
+            self._tcfg = None                       # کانفیگ زنده هم با هسته‌ی تازه ساخته شود
+            if cancelled:
+                with self.tstore.lock:
+                    for a in filter(None, map(self.tstore.get_account, flip)):
+                        a.pop("core_learned", None)
+            else:
+                self._flipping = set(flip)
+                self.acc_test("real", flip)          # 7.3: فقط یک بار
 
     def acc_test_cancel(self):
         if self._test_busy:

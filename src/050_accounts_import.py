@@ -12,7 +12,7 @@ ACCOUNT_DEFAULTS = {
     "serviceName": "", "tls": "none", "sni": "", "alpn": "", "fp": "", "allowInsecure": False,
     "pbk": "", "sid": "", "spx": "", "extra": {}, "sub_id": "", "group": "", "notes": "",
     "delay_ms": None, "ping_ms": None, "last_test": 0, "speed_down": None, "speed_up": None, "exit_ip": "", "country": "",
-    "isp": "", "dns_info": "", "test_kind": "", "geo": {}}
+    "isp": "", "dns_info": "", "test_kind": "", "geo": {}, "core": "auto"}
 _ACCOUNT_STR = ("name", "protocol", "address", "uuid", "password", "username", "method", "flow", "network",
                 "headerType", "host", "path", "serviceName", "tls", "sni", "alpn", "fp", "pbk", "sid", "spx",
                 "sub_id", "group", "notes", "exit_ip", "country", "isp", "dns_info", "test_kind")
@@ -36,6 +36,7 @@ def normalize_account(a):
     except (TypeError, ValueError):
         a["alterId"] = 0
     a["allowInsecure"] = bool(a["allowInsecure"])
+    a["core"] = "auto"                  # هسته همیشه خودکار انتخاب می‌شود (خواسته‌ی کاربر؛ فیلدی در UI ندارد)
     if not isinstance(a["extra"], dict):
         a["extra"] = {}
     if not isinstance(a["geo"], dict):

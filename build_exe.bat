@@ -18,8 +18,13 @@ if not defined PY (
 if not exist "core.zip" (
     echo NOTE: core.zip not found next to this file. The exe will NOT contain the sing-box core;
     echo       the app will ask to download it on first use. To bundle it, put the official
-    echo       sing-box-1.14.4-windows-amd64.zip here, renamed to core.zip, and run this again.
+    echo       sing-box-1.14.11-windows-amd64.zip here, renamed to core.zip, and run this again.
 )
+
+rem Xray core: if xray.zip is missing, copy the one the app already downloaded
+set "XDL=%LOCALAPPDATA%\AppRoute\sm_data\core\dl\Xray-windows-64.zip"
+if not exist "xray.zip" if exist "%XDL%" copy /y "%XDL%" "xray.zip" >nul
+if not exist "xray.zip" echo NOTE: xray.zip not found. The exe will NOT contain the Xray core. Download it once inside the app, then run this again.
 
 rem 2) tools: PyInstaller + optional cryptography (encrypted backups)
 %PY% -m pip install --upgrade pyinstaller cryptography

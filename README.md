@@ -1,8 +1,8 @@
 # AppRoute
 
-A Windows program and shortcut manager that sets the network route **per program**, powered by sing-box 1.14.4.
+A Windows program and shortcut manager that sets the network route **per program**, powered by sing-box 1.14.11 and Xray 26.12.22.
 
-مدیر برنامه و شورتکات برای ویندوز که برای **هر برنامه جداگانه** مسیر شبکه تعیین می‌کند. موتور آن sing-box 1.14.4 است.
+مدیر برنامه و شورتکات برای ویندوز که برای **هر برنامه جداگانه** مسیر شبکه تعیین می‌کند. موتور آن sing-box 1.14.11 و Xray 26.12.22 است.
 
 **Download / دانلود:** [Releases](https://github.com/ZepZepGame/AppRoute/releases/latest) → `AppRoute.exe`
 Run as administrator / اجرا با دسترسی Administrator.
@@ -26,9 +26,10 @@ No accounts or servers are included; bring your own.
 
 - **Programs:** run, focus, close; timers, cooldowns and start delay; tags, filters, search, drag to reorder, undo; presets, special shortcuts and commands; separate profile copies for some apps; usage statistics with CSV export.
 - **Routing:** per program choose a specific account, automatic best, manual proxy or direct. VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC, WireGuard, SOCKS5, HTTP and subscriptions. TUN mode, LAN always direct, DNS through the tunnel.
-- **Health:** delay and speed tests, failover, exit IP check, diagnostics.
+- **Two cores:** XHTTP, mKCP and VLESS encryption accounts run on Xray; choose Auto, sing-box or Xray per account.
+- **Health:** delay and speed tests, failure reason shown, failover, exit IP check, diagnostics.
 - **Lockdown:** blocks tunneled programs while the tunnel is down; **Restore internet** always lifts it.
-- **UI:** Mini mode docked to a screen edge, Simple mode, tray icon, themes, English and Persian (translation in progress).
+- **UI:** simple Add / Edit window, rename in place, Mini mode docked to a screen edge with speed graph, Simple mode, tray icon, themes, English and Persian (translation in progress).
 - **AI assistant (optional):** ask about selected text or an image under the mouse, fill forms, history, private mode, excluded apps. Content is sent to the AI service you configure, so do not select passwords or confidential data.
 - **Safety:** password lock, daily backups, encrypted full export. Forgot the password? Run `AppRoute.exe --reset-lock`.
 
@@ -54,7 +55,7 @@ Requirements: Windows and Python 3.
 1. `build.bat` joins the files in `src/` (order: `src/parts.txt`) into `shortcut_manager.pyw`.
 2. `build_exe.bat` builds `dist\AppRoute.exe` with PyInstaller.
 
-To bundle the core, download the official `sing-box-1.14.4-windows-amd64.zip`, rename it to `core.zip` and place it next to `build_exe.bat`.
+To bundle the cores, place these official downloads next to `build_exe.bat`: `sing-box-1.14.11-windows-amd64.zip` renamed to `core.zip`, and `Xray-windows-64.zip` (26.12.22) renamed to `xray.zip`.
 
 ### Data and limitations
 
@@ -79,9 +80,10 @@ To bundle the core, download the official `sing-box-1.14.4-windows-amd64.zip`, r
 
 - **برنامه‌ها:** اجرا، آوردن به جلو و بستن؛ تایمر، استراحت اجباری و تأخیر در شروع؛ برچسب، فیلتر، جست‌وجو، جابه‌جایی ردیف‌ها و بازگردانی؛ چیدمان‌های آماده، شورتکات‌های ویژه و دستورها؛ نسخه‌ی جدای پروفایل برای بعضی برنامه‌ها؛ آمار استفاده با خروجی CSV.
 - **مسیریابی:** برای هر برنامه یک اکانت مشخص، انتخاب خودکار بهترین، پروکسی دستی یا اینترنت مستقیم. پشتیبانی از VLESS، VMess، Trojan، Shadowsocks، Hysteria2، TUIC، WireGuard، SOCKS5، HTTP و اشتراک. حالت TUN؛ شبکه‌ی محلی همیشه مستقیم و DNS از داخل تونل.
-- **سلامت:** تست تأخیر و سرعت، جابه‌جایی خودکار، بررسی IP خروجی و عیب‌یابی.
+- **دو هسته:** اکانت‌های XHTTP، mKCP و VLESS encryption با Xray اجرا می‌شوند؛ برای هر اکانت می‌توان خودکار، sing-box یا Xray را انتخاب کرد.
+- **سلامت:** تست تأخیر و سرعت، نمایش دلیل خطا، جابه‌جایی خودکار، بررسی IP خروجی و عیب‌یابی.
 - **Lockdown:** وقتی تونل قطع است، اینترنت برنامه‌های تونلی بسته می‌شود. با **Restore internet** همیشه باز می‌شود.
-- **ظاهر:** نوار کوچک کنار لبه‌ی صفحه (Mini)، حالت ساده، آیکون کنار ساعت، تم‌ها، فارسی و انگلیسی (ترجمه هنوز کامل نیست).
+- **ظاهر:** پنجره‌ی ساده‌ی افزودن و ویرایش، تغییر نام با کلیک، نوار کوچک کنار لبه‌ی صفحه (Mini) با نمودار سرعت، حالت ساده، آیکون کنار ساعت، تم‌ها، فارسی و انگلیسی (ترجمه هنوز کامل نیست).
 - **دستیار هوش مصنوعی (اختیاری):** پرسیدن درباره‌ی متن انتخاب‌شده یا تصویر زیر موس، پر کردن فرم، تاریخچه، حالت خصوصی و برنامه‌های مستثنا. محتوا برای سرویسی که تنظیم کرده‌اید فرستاده می‌شود؛ رمز و اطلاعات محرمانه را انتخاب نکنید.
 - **امنیت:** قفل رمزدار، پشتیبان‌گیری روزانه و خروجی کامل رمزدار. برای رمز فراموش‌شده: `AppRoute.exe --reset-lock`
 
@@ -91,4 +93,4 @@ To bundle the core, download the official `sing-box-1.14.4-windows-amd64.zip`, r
 
 ## Credits and license
 
-AppRoute is MIT licensed (see `LICENSE`). It bundles [sing-box](https://github.com/SagerNet/sing-box/tree/v1.14.4) (GPL-3.0), a separate project. Map data: Natural Earth / world-atlas. Flags: flag-icons (MIT).
+AppRoute is MIT licensed (see `LICENSE`). It bundles [sing-box](https://github.com/SagerNet/sing-box/tree/v1.14.11) (GPL-3.0) and [Xray-core](https://github.com/XTLS/Xray-core) (MPL-2.0), both separate projects. Map data: Natural Earth / world-atlas. Flags: flag-icons (MIT).

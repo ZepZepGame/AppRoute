@@ -1,8 +1,9 @@
 # -*- mode: python ; coding: utf-8 -*-
 # Build with build_exe.bat (it first runs build.bat to regenerate shortcut_manager.pyw from src\).
 # Optional files next to this spec:
-#   core.zip         official sing-box 1.14.4 Windows zip (bundled into the exe; sing-box is GPL-3.0). Without it the
+#   core.zip         official sing-box 1.14.11 Windows zip (bundled into the exe; sing-box is GPL-3.0). Without it the
 #                    app asks to download the core on first use (needs GitHub / a mirror).
+#   xray.zip         official Xray-windows-64.zip 26.12.22, renamed (MPL-2.0); optional, same idea as core.zip.
 #   app.ico          icon of the exe.
 #   version_info.txt file version resource.
 import os
@@ -10,7 +11,7 @@ import os
 opt = lambda name: os.path.join(SPECPATH, name) if os.path.isfile(os.path.join(SPECPATH, name)) else None
 
 a = Analysis(['shortcut_manager.pyw'], pathex=[SPECPATH],
-             datas=[(p, '.') for p in [opt('core.zip')] if p],
+             datas=[(p, '.') for p in [opt('core.zip'), opt('xray.zip')] if p],
              hiddenimports=['cryptography.hazmat.primitives.ciphers.aead'],
              excludes=['numpy', 'matplotlib', 'PIL', 'scipy', 'pandas'])
 pyz = PYZ(a.pure)

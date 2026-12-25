@@ -167,9 +167,11 @@ def theme_style(style, pal, family, scale=100, rowheight=26):
     style.configure("TNotebook", background=bg, borderwidth=0, tabmargins=(8, 6, 8, 0))
     style.configure("TNotebook.Tab", background=surf2, foreground=dim, padding=(16, 7), borderwidth=0,
                     lightcolor=surf2, darkcolor=surf2, bordercolor=bg, font=base)
-    style.map("TNotebook.Tab", background=[("selected", surf), ("active", pal["hover"])],
+    style.map("TNotebook.Tab", background=[("selected", bg), ("active", pal["hover"])],   # هم‌رنگ صفحه = تب متصل
+              darkcolor=[("selected", bg)],
               foreground=[("selected", acc), ("active", fg)], lightcolor=[("selected", acc)],
-              expand=[("selected", (0, 0, 0, 2))])
+              padding=[("selected", (16, 7))],           # clam خودش تب انتخاب‌شده را کوچک می‌کند؛ این جلویش را می‌گیرد
+              expand=[("selected", (2, 4, 2, 2))])       # تب انتخاب‌شده بزرگ‌تر از بقیه
     style.configure("Treeview", background=surf, fieldbackground=surf, foreground=fg, bordercolor=border,
                     lightcolor=surf, darkcolor=surf, rowheight=rowheight, borderwidth=0, font=base)
     style.map("Treeview", background=[("selected", pal["sel_bg"])], foreground=[("selected", pal["sel_fg"])])

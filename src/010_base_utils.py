@@ -178,14 +178,14 @@ def set_dpi_awareness():
 DPI_AWARE = set_dpi_awareness()
 NO_WINDOW = 0x08000000 if IS_WIN else 0
 
-APP_VERSION = "2.1"
+APP_VERSION = "2.2"
 APP_DIR = app_dir()
 SM_DIR = os.path.join(DATA_ROOT, "sm_data")      # داده‌های زمان اجرا: tunnel.json / ai.json / core / cfg / logs
 
 COLORS = {"running": "#9be29b", "cooldown": "#f4a1a1", "soon": "#fff08a", "idle": "#ffffff"}
 LABELS = {"running": "● Running", "cooldown": "● Cooldown", "soon": "● Ends < 2 min", "idle": "Idle"}
 
-DEFAULT_SETTINGS = {"mini_order": {}, "default_is_account": False, "ui_mode": "advanced", "ks_mode": "block", "stop_idle": True, "traffic_monitor": True, "topmost": False, "beep": True, "auto_cooldown": False, "geometry": "1000x720",
+DEFAULT_SETTINGS = {"ask_tunnel_add": True, "ask_cooldown_add": True, "mini_order": {}, "default_is_account": False, "ui_mode": "advanced", "ks_mode": "block", "stop_idle": True, "traffic_monitor": True, "topmost": False, "beep": True, "auto_cooldown": False, "geometry": "1000x720",
                     "hidden_cols": [], "proxy_on": False, "proxy_type": "socks5", "proxy_host": "",
                     "proxy_port": "", "proxy_strict": True, "proxy_cover_dir": True,
                     # موتور پروکسی: builtin (تونل داخلی، پیش‌فرض) یا legacy (env + آرگومان + فایروال)

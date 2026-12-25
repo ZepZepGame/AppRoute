@@ -2,6 +2,7 @@ class App(tk.Tk):
     def __init__(self):
         super().__init__()
         install_edit_support(self)
+        menu_fg_install()                          # منوها با کلیک بیرون بسته شوند (Mini)
         self.title("AppRoute")
 
         self.items = []       # dict: id, name, target, start_in, process, cooldown_h,
@@ -136,9 +137,10 @@ class App(tk.Tk):
         def pick(value):
             ans[0] = value
             dlg.destroy()
-        ttk.Label(dlg, justify="right", wraplength=360,
-                  text=fa_text('Keep the program in the tray (tunnel stays on) or close it completely?')).pack(padx=16, pady=(14, 8))
-        ttk.Checkbutton(dlg, text="Don't ask again", variable=forget).pack(padx=16)
+        ttk.Label(dlg, wraplength=360, text=fa_text('Close AppRoute? In the tray the tunnel stays on.')).pack(padx=16, pady=(14, 8))
+        ttk.Checkbutton(dlg, text="Remember my choice", variable=forget).pack(padx=16)
+        ttk.Label(dlg, style="Dim.TLabel", wraplength=360,
+                  text=fa_text('Change it later in Settings > General.')).pack(padx=16, pady=(2, 0))
         row = ttk.Frame(dlg)
         row.pack(padx=16, pady=12)
         first = ttk.Button(row, text="Minimize to tray", command=lambda: pick(True))

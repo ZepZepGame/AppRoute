@@ -133,12 +133,46 @@
         self.fix_show("Fix it", text, self.fix_actions())
 
     # ---------- Y7: Quick check ----------
+    def foreign_core(self, low_tasks, name, ours_running):
+        """آیا sing-box/xray در حال اجرا مال برنامه‌ی دیگری است؟ هسته‌های خودمان زیر پوشه‌ی داده (SM_DIR) هستند."""
+        if '"' + name + '"' not in low_tasks:
+            return False
+        own = os.path.normcase(os.path.abspath(SM_DIR)) + os.sep
+        pids = re.findall('"' + re.escape(name) + r'","(\d+)"', low_tasks)
+        paths = [p for p in (self.pid_path(int(x)) for x in pids) if p]
+        if paths:
+            return any(not os.path.normcase(os.path.abspath(p)).startswith(own) for p in paths)
+        return not ours_running                    # مسیر خوانده نشد
+
+    @staticmethod
+    def pid_path(pid):
+        """مسیر exe یک PID (فقط ویندوز)؛ خوانده نشد = رشته‌ی خالی."""
+        if not IS_WIN:
+            return ""
+        from ctypes import wintypes
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.OpenProcess.restype = wintypes.HANDLE
+        k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        k.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+                                                 ctypes.POINTER(wintypes.DWORD)]
+        k.CloseHandle.argtypes = [wintypes.HANDLE]
+        h = k.OpenProcess(0x1000, False, pid)
+        if not h:
+            return ""
+        try:
+            buf, size = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
+            return buf.value if k.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)) else ""
+        finally:
+            k.CloseHandle(h)
+
     def qc_conflicts(self, tasks, adapters, ours_running):
         """متن tasklist و آداپتورهای Up -> لیست اسم‌های VPN/پروکسی دیگر. وقتی هسته‌ی خودمان روشن است آداپتور TUN و sing-box خودمان حساب نمی‌شود."""
         low_t = (tasks or "").lower()
         names = []
         for p in self.FIX_PROCS:
-            if ours_running and p == "sing-box.exe":
+            if p in ("sing-box.exe", "xray.exe"):
+                if self.foreign_core(low_t, p, ours_running):
+                    names.append(p[:-4])
                 continue
             if '"' + p + '"' in low_t:
                 names.append(p[:-4])

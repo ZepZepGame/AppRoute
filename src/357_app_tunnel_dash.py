@@ -17,15 +17,40 @@
         if up is None or down is None:
             self._tdash_down.clear()
             self._tdash_up.clear()
-            d.update(peak=0.0, total=0.0, down=0.0, up=0.0)
+            d.update(peak=0.0, total=0.0, down=0.0, up=0.0, cap=0.0)
             self.tdash_gauge_to(0.0)
             return
         self._tdash_down.append(max(0.0, float(down)))
         self._tdash_up.append(max(0.0, float(up)))
         del self._tdash_down[:-SPARK_SAMPLES], self._tdash_up[:-SPARK_SAMPLES]
         peak = max(max(self._tdash_down), max(self._tdash_up), 1.0)
-        d.update(peak=peak, down=float(down), up=float(up), total=float(down) + float(up))
-        self.tdash_gauge_to(gauge_fraction(d["total"], nice_max(peak * 2)))
+        # سقف مقیاس = بیشترین سرعتی که تا حالا دیده شده (میانگین ۳ نمونه تا یک جهش لحظه‌ای مقیاس را خراب نکند)
+        recent = [a + b for a, b in zip(self._tdash_down[-3:], self._tdash_up[-3:])]
+        cap = max(d.get("cap", 0.0), sum(recent) / len(recent), 131072.0)
+        d.update(peak=peak, down=float(down), up=float(up), total=float(down) + float(up), cap=cap)
+        self.tdash_gauge_to(min(1.0, d["total"] / cap))
+
+    def top_app_icon(self, size):
+        """آیکون برنامه‌ی پرمصرف همین لحظه برای وسط گیج (Mini و تب Tunnel)؛ None = ترافیک ناچیز یا هسته خاموش."""
+        col = getattr(self, "traffic", None)
+        rates = {}
+        if col is not None and self.core.running():
+            for key, s in col.counter.snapshot().items():
+                # خود هسته‌ها ترافیک بقیه را دوباره عبور می‌دهند و نباید «پرمصرف» حساب شوند
+                if key == UNKNOWN_APP or traffic_app_name(key) in ("sing-box.exe", "xray.exe"):
+                    continue
+                rate = s["speed_up"] + s["speed_down"]
+                if rate >= 20480:
+                    rates[key] = rate
+        if not rates:
+            self._top_app = None
+            return None
+        best = max(rates, key=rates.get)
+        old = getattr(self, "_top_app", None)
+        if old in rates and rates[best] < rates[old] * 1.25:     # بین دو برنامه‌ی نزدیک به هم چشمک نزند
+            best = old
+        self._top_app = best
+        return self.mini_app_icon(best, traffic_app_name(best), size)[0]
 
     def tdash_gauge_to(self, new):
         """گیج نرم به مقدار جدید می‌رسد (Effects=Off فوری)؛ بدون انیمیشن جاری تایمری وجود ندارد."""
@@ -124,15 +149,22 @@
                 gx1, gx0, gy0, gy1 = x_right, x_right - 54, H - 8 - 54 + 14, H - 8 + 14
                 cv.create_arc(gx0, gy0, gx1, gy1, start=180, extent=-180, style="arc", outline=pal["border"], width=6)
                 frac = max(0.0, min(1.0, d["g"]))
-                if frac > 0.004:
-                    cv.create_arc(gx0, gy0, gx1, gy1, start=180, extent=-180 * frac, style="arc", outline=pal["accent"], width=6)
+                down, up = d["down"], d["up"]                  # دانلود آبی از چپ، آپلود قرمز از راست (g = سهم کل، انیمیشن‌دار)
+                part = frac / (down + up) if down + up > 0 else 0.0
+                if down * part > 0.004:
+                    cv.create_arc(gx0, gy0, gx1, gy1, start=180, extent=-180 * down * part, style="arc", outline=pal["accent"], width=6)
+                if up * part > 0.004:
+                    cv.create_arc(gx0, gy0, gx1, gy1, start=0, extent=180 * up * part, style="arc", outline="#e5484d", width=6)
                 cv.create_text((gx0 + gx1) / 2, H - 6, text=fmt_speed(d["total"]), fill=pal["dim"], font=(fam, fs - 1), anchor="s")
+                icon = self.top_app_icon(20)
+                if icon is not None:
+                    cv.create_image((gx0 + gx1) / 2, H - 30, image=icon)
                 x_right = gx0 - 14
             if show_spark:                                                     # sparkline (↓ accent، ↑ کمرنگ)
                 sw = 150
                 sx0 = x_right - sw
                 cv.create_rectangle(sx0, 6, x_right, H - 6, outline=pal["border"], fill=pal["field"])
-                vmax = nice_max(d["peak"] * 1.1)
+                vmax = d.get("cap") or 131072.0
                 for series, color in ((self._tdash_up, pal["dim"]), (self._tdash_down, pal["accent"])):
                     pts = spark_points(series[-SPARK_SAMPLES:], sw - 2, H - 14, vmax)
                     if pts:
