@@ -7,6 +7,26 @@
         if err:
             self.log(f"ipc: start failed {err}")
         self.hk_sync(force=True)
+        if IS_WIN:
+            self.bind_all("<KeyRelease-Print>", self.prtsc_snip, add="+")
+
+    def prtsc_snip(self, _event=None):
+        """برنامه Admin است و ویندوز با PrtSc ابزار برش را روی پنجره‌ی Admin باز نمی‌کند؛ خودمان بازش می‌کنیم."""
+        try:
+            import ctypes
+            state = ctypes.windll.user32.GetAsyncKeyState
+            if any(state(vk) & 0x8000 for vk in (0x12, 0x5B, 0x5C)):    # Alt/Win + PrtSc رفتار خود ویندوز
+                return
+            import winreg
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Control Panel\Keyboard") as key:
+                    if not winreg.QueryValueEx(key, "PrintScreenKeyForSnippingEnabled")[0]:
+                        return                                          # گزینه خاموش: فقط کلیپ‌بورد
+            except FileNotFoundError:
+                pass
+            subprocess.Popen(["explorer.exe", "ms-screenclip:"], creationflags=NO_WINDOW)
+        except Exception as e:
+            self.log(f"prtsc: {type(e).__name__}")
 
     def hk_shutdown(self):
         for obj in (getattr(self, "hk", None), getattr(self, "ipc", None)):

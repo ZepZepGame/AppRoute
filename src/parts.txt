@@ -2,6 +2,7 @@
 020_lockdown_firewall.py
 030_process_job.py
 040_edit_support_drop.py
+041_resize_hook.py
 050_accounts_import.py
 060_tunnel_store.py
 070_clash_traffic.py
@@ -15,6 +16,7 @@
 130_location_map.py
 140_backup.py
 150_ai_client.py
+151_ai_files.py
 155_lock_logic.py
 156_i18n.py
 156a_i18n_status.py
@@ -27,19 +29,27 @@
 156e_i18n_pure.py
 156g_i18n_en.py
 157_theme.py
+157a_theme_round.py
 157b_msgbox.py
 158_update_report.py
+158a_busy_overlay.py
+158b_map_arcs.py
 159_win_proxy.py
 160_mouse_uia.py
 165_expander.py
 170_autofill_capture.py
+171_clip_image.py
+172_qr.py
 175_hotkeys_ipc.py
 180_ai_panel.py
+180a_rtl_text.py
+180b_rtl_native.py
 190_ai_dialogs.py
 198_images.py
 200_tray_system.py
 210_special_shortcuts.py
 220_flags_icons.py
+226_drag_select.py
 230_icon_grid.py
 232_failover_logic.py
 233_ip_check_logic.py
@@ -51,6 +61,7 @@
 240_app_init.py
 245_app_mini.py
 246_app_mini_panels.py
+247_app_mini_chat.py
 250_app_storage_ui.py
 255_app_backup.py
 260_app_accounts.py
@@ -59,6 +70,7 @@
 280_app_routing_dns.py
 290_app_conns_groups.py
 300_app_core_settings.py
+301_app_ai_chat.py
 305_app_snippets.py
 310_app_views.py
 320_app_table.py
@@ -74,6 +86,7 @@
 353_app_sysproxy.py
 354_app_active_delay.py
 356_app_theme.py
+356a_app_polish.py
 357_app_tunnel_dash.py
 358_app_lang.py
 359_app_settings.py
@@ -90,4 +103,9 @@
 371_app_notify.py
 372_app_add_panel.py
 373_app_simple_status.py
+374_app_quick_rules.py
+375_app_youtube_direct.py
+376_app_busy.py
+377_app_qr.py
+379_app_map_fx.py
 370_app_lockdown_main.py

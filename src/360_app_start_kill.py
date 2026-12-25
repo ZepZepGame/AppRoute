@@ -399,7 +399,10 @@
             self.refresh_title()
             self.log(f"START-FAIL {it['name']!r}: {e}")
             if not default_fb:
-                fail("Proxy", fa_text('{0}\n\nThe program was not started (because the proxy is required).').format(e))
+                if auto:
+                    fail("Proxy", fa_text('{0}\n\nThe program was not started (because the proxy is required).').format(e))
+                else:
+                    self.start_error(iid, e)                  # UX3 (376): پنجره با دکمه‌ی حل
                 return
             px, ref = None, None                       # U27: Default = معمولی اجرا شود
             self.flash(fa_text('"{0}": the Default tunnel was not ready; started normally (without tunnel)').format(it['name']), 10)
@@ -478,6 +481,46 @@
                  f"pid={proc.pid} job={'yes' if iid in self.jobs else 'no'} cwd={cwd} cmd={cmd}")
         self.save_soon()
         self.update_rows()
+        if IS_WIN and self.settings.get("open_on_primary"):
+            self.main_screen_watch(iid)
+
+    def main_screen_pids(self, iid):
+        pids = set(self.pids.get(iid, [])) | set(self.owned.get(iid, {}))
+        if iid in self.jobs and self.jobtr:
+            try:
+                pids |= set(self.jobtr.pids(self.jobs[iid]))
+            except Exception:
+                pass
+        pids.discard(os.getpid())
+        return pids
+
+    def main_screen_watch(self, iid):
+        """تا ۳۰ ثانیه بعد از اجرا، پنجره‌های تازه‌ی برنامه اگر روی مانیتور دیگر باز شدند به مانیتور اصلی می‌آیند."""
+        moved, end = {}, time.time() + 30
+
+        def step():
+            try:
+                move_to_primary(self.main_screen_pids(iid), moved)
+            except Exception as e:
+                self.log(f"main screen: {type(e).__name__}")
+                return
+            if time.time() < end:
+                self.after(700, step)
+        self.after(700, step)
+
+    def main_screen_selected(self):
+        if not IS_WIN:
+            return
+        self.rescan()
+        for it in self.selected_items():
+            try:
+                move_to_primary(self.main_screen_pids(it["id"]))
+            except Exception as e:
+                self.log(f"main screen: {type(e).__name__}")
+
+    def main_screen_toggle(self):
+        self.settings["open_on_primary"] = bool(self.v_main_screen.get())
+        self.save_soon()
 
     def learn_lnk_exe(self, it, path):
         """exe واقعیِ شورتکات برای دفعه‌های بعد (Kill بعد از ری‌استارت مدیر، قانون‌های تونل) ذخیره می‌شه."""

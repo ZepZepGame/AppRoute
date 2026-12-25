@@ -16,6 +16,7 @@
         ttk.Button(g2, text="Port...", command=lambda: self.core_dialog()).pack(side="left", padx=2)
         note = ttk.Label(g3, text="")
         note.pack(side="left")
+        self.speed_lbl = ttk.Label(bar)      # نمایش داده نمی‌شود (خواست کاربر)؛ سرعت فقط در نمودار/گیج بالاست
         self._proxy_ui = {"var": var, "note": note, "last": None}
         self.tip(ent, fa_text('Local proxy address (SOCKS5 + HTTP on the same port): enter it in any program with a proxy setting to route it through the chosen account. Works only while the core is on.'))
 

@@ -35,6 +35,17 @@ def resolve_core(a, xray_ready):
     return "singbox"
 
 
+def core_pref_apply(a, pref, xray_ready):
+    """انتخاب کلی هسته (کومبوی تب تونل). انتخاب دستی خود اکانت مقدم است؛ اگر هسته‌ی خواسته نتواند، اکانت دست نمی‌خورد."""
+    if pref not in ("singbox", "xray") or (a.get("core") or "auto") != "auto":
+        return a
+    if pref == "xray" and (not xray_ready or a["network"] not in XRAY_NETWORKS or a["allowInsecure"]):
+        return a
+    if pref == "singbox" and xray_required(a):
+        return a
+    return dict(a, core=pref)
+
+
 def core_flip(a, xray_ready, error_text):
     """7.3: تست ناموفق -> نام هسته‌ی دیگر برای یک بار امتحان (اگر آن هسته هم می‌تواند)؛ وگرنه ""."""
     raw = a["extra"].get("outbound_json")

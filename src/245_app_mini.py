@@ -213,11 +213,10 @@
             w.destroy()
 
         def button(parent, text, cmd):
-            b = tk.Label(parent, text=text, bg=th["bg"], fg=th["fg"], padx=10, pady=6 if vertical else 0, cursor="hand2", font=font)
-            b.bind("<Button-1>", lambda e: cmd(e))
-            b.bind("<Enter>", lambda e: b.configure(bg=th["hover"]))
-            b.bind("<Leave>", lambda e: b.configure(bg=th["bg"]))
-            b.pack(side=side, fill=fill)
+            b = RoundLabel(parent, th["bg"], th["fg"], th["hover"], th["line"], th["accent"], text=text,
+                           padx=8, pady=6 if vertical else 1, cursor="hand2", font=font)
+            b.bind("<Button-1>", lambda e: cmd(e), add="+")
+            b.pack(side=side, fill=fill, padx=1, pady=1 if vertical else 4)
             return b
         right = tk.Frame(bar.body, bg=th["bg"])
         right.pack(side="bottom" if vertical else "right", fill=fill)
@@ -246,12 +245,10 @@
         self.mini_conn_lbl.bind("<Button-1>", lambda e: self.conn_click(True))
         self.mini_conn_lbl.pack(side=side, padx=4, pady=4 if vertical else 0, before=self.mini_net_cv)
         # Y4: دکمه‌ی Connect/Disconnect کنار نشانگر (عرض ثابت تا با عوض شدن متن بلوک آیکون‌ها نلغزد)
-        self.mini_connect_btn = tk.Label(bar.body, text="Connect", bg=th["bg"], fg=th["fg"], font=font, cursor="hand2",
-                                         width=11, padx=6, pady=8 if vertical else 0)
-        self.mini_connect_btn.bind("<Button-1>", lambda e: self.connect_toggle())
-        self.mini_connect_btn.bind("<Enter>", lambda e: self.mini_connect_btn.configure(bg=th["hover"]))
-        self.mini_connect_btn.bind("<Leave>", lambda e: self.mini_connect_btn.configure(bg=th["bg"]))
-        self.mini_connect_btn.pack(side=side, fill=fill, before=self.mini_conn_lbl)
+        self.mini_connect_btn = RoundLabel(bar.body, th["bg"], th["fg"], th["hover"], th["line"], th["accent"], text="Connect",
+                                           padx=6, pady=8 if vertical else 1, font=font, cursor="hand2", width=11)
+        self.mini_connect_btn.bind("<Button-1>", lambda e: self.connect_toggle(), add="+")
+        self.mini_connect_btn.pack(side=side, fill=fill, padx=2, pady=2 if vertical else 4, before=self.mini_conn_lbl)
         self.connect_sync()
         self.conn_apply()
         self.mini_content = tk.Frame(bar.body, bg=th["bg"])
@@ -592,12 +589,12 @@
             else:
                 cv.create_text(sx1 - px(3), sy0 + px(1), text="\u2191 " + speed(up), fill=th["dim"], font=font, anchor="ne")
             box, width = (gx, gy, gx + gd, gy + gd), px(5)
-            cv.create_arc(*box, start=180, extent=-180, style="arc", outline=th["line"], width=width)
+            cv.create_line(gauge_points(box, 0, 1), fill=th["line"], width=width)
             room = max(vmax, down + up)                  # دو کمان هیچ‌وقت روی هم نمی‌افتند
-            if down / room > 0.004:                      # دانلود: آبی از چپ
-                cv.create_arc(*box, start=180, extent=-180 * down / room, style="arc", outline=th["accent"], width=width)
-            if up / room > 0.004:                        # آپلود: قرمز از سمت مخالف (راست)
-                cv.create_arc(*box, start=0, extent=180 * up / room, style="arc", outline="#e5484d", width=width)
+            # دانلود: آبی از چپ؛ آپلود: قرمز از سمت مخالف (راست)
+            for pts, color in ((gauge_points(box, 0, down / room), th["accent"]), (gauge_points(box, 1 - up / room, 1), "#e5484d")):
+                if pts:
+                    cv.create_line(pts, fill=color, width=width)
             cv.create_text(gx + gd / 2, gy + gd / 2 + px(3), text=speed(down + up), fill=th["dim"], font=font, anchor="n")
             if icon is not None:
                 cv.create_image(gx + gd / 2, gy + gd / 2 - px(8), image=icon)

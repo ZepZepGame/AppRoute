@@ -249,7 +249,33 @@ class CoreManager:
         return self.session
 
     def check_config(self, cfg_path):
-        """`sing-box check -c cfg` -> (ok, خروجی)"""
+        """`sing-box check -c cfg` -> (ok, خروجی). یک اکانت خراب نباید کل کانفیگ را بیندازد: outbound ردشده‌ی اکانت
+        با یک مسیر بسته (بدون نشت به direct) و همان تگ جایگزین می‌شود و دوباره بررسی می‌شود."""
+        ok, out = self._check_once(cfg_path)
+        done = set()
+        while not ok:
+            m = re.search(r"outbounds?\[(\d+)\]", out)
+            if not m or int(m.group(1)) in done:
+                break
+            n = int(m.group(1))
+            done.add(n)
+            try:
+                with open(cfg_path, encoding="utf-8-sig") as f:
+                    cfg = json.load(f)
+                tag = str(cfg["outbounds"][n].get("tag", ""))
+                if not tag.startswith("acct-"):
+                    break
+                cfg["outbounds"][n] = {"type": "socks", "tag": tag, "server": "127.0.0.1", "server_port": 9}
+                atomic_write_json(cfg_path, cfg, backup=False)
+            except (OSError, ValueError, KeyError, IndexError) as e:
+                self.log(f"core: cannot skip outbound {n}: {type(e).__name__}")
+                break
+            self.log(f"core: account {tag[5:]} rejected and skipped: {out[-200:]}")
+            ok, out = self._check_once(cfg_path)
+        return ok, out
+
+    def _check_once(self, cfg_path):
+        """یک بار `sing-box check`."""
         if not self.installed():
             raise CoreError("sing-box is not installed")
         try:

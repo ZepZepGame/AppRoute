@@ -276,6 +276,84 @@ class JobTracker:
         self.k.CloseHandle(h)
 
 
+def move_to_primary(pids, moved=None):
+    """پنجره‌های این PIDها که روی مانیتور دیگری‌اند به مانیتور اصلی می‌آیند؛ تعداد جابه‌جاشده. moved = شمارنده‌ی هر پنجره (حداکثر ۲ بار)."""
+    import ctypes
+    from ctypes import wintypes as wt
+    u = ctypes.WinDLL("user32", use_last_error=True)
+    ENUM = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+
+    class MONITORINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wt.DWORD), ("rcMonitor", wt.RECT), ("rcWork", wt.RECT), ("dwFlags", wt.DWORD)]
+
+    class PLACEMENT(ctypes.Structure):
+        _fields_ = [("length", wt.UINT), ("flags", wt.UINT), ("showCmd", wt.UINT), ("ptMin", wt.POINT),
+                    ("ptMax", wt.POINT), ("rcNormal", wt.RECT)]
+    u.EnumWindows.argtypes = [ENUM, wt.LPARAM]
+    u.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.POINTER(wt.DWORD)]
+    u.IsWindowVisible.argtypes = u.IsIconic.argtypes = u.IsZoomed.argtypes = [wt.HWND]
+    u.GetWindow.argtypes, u.GetWindow.restype = [wt.HWND, wt.UINT], wt.HWND
+    u.GetWindowTextLengthW.argtypes = [wt.HWND]
+    u.GetWindowLongW.argtypes = [wt.HWND, ctypes.c_int]
+    u.ShowWindow.argtypes = [wt.HWND, ctypes.c_int]
+    u.MonitorFromWindow.argtypes, u.MonitorFromWindow.restype = [wt.HWND, wt.DWORD], ctypes.c_void_p
+    u.MonitorFromPoint.argtypes, u.MonitorFromPoint.restype = [wt.POINT, wt.DWORD], ctypes.c_void_p
+    u.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.POINTER(MONITORINFO)]
+    u.GetWindowRect.argtypes = [wt.HWND, ctypes.POINTER(wt.RECT)]
+    u.GetWindowPlacement.argtypes = [wt.HWND, ctypes.POINTER(PLACEMENT)]
+    u.SetWindowPos.argtypes = [wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.UINT]
+    found = []
+
+    def cb(h, _):
+        pid = wt.DWORD()
+        u.GetWindowThreadProcessId(h, ctypes.byref(pid))
+        if (pid.value in pids and u.IsWindowVisible(h) and not u.GetWindow(h, 4)
+                and u.GetWindowTextLengthW(h) > 0 and not (u.GetWindowLongW(h, -20) & 0x80)):
+            found.append(h)
+        return True
+
+    enum_proc = ENUM(cb)
+    u.EnumWindows(enum_proc, 0)
+    primary = u.MonitorFromPoint(wt.POINT(0, 0), 1)
+    info = MONITORINFO()
+    info.cbSize = ctypes.sizeof(info)
+    if not primary or not u.GetMonitorInfoW(primary, ctypes.byref(info)):
+        return 0
+    area, count = info.rcWork, 0
+    for h in found:
+        if moved is not None and moved.get(h, 0) >= 2:
+            continue
+        iconic = bool(u.IsIconic(h))
+        if iconic:                          # مینیمایز: مانیتور از روی جای ذخیره‌شده معلوم می‌شود
+            wp = PLACEMENT()
+            wp.length = ctypes.sizeof(wp)
+            if not u.GetWindowPlacement(h, ctypes.byref(wp)):
+                continue
+            r = wp.rcNormal
+            if area.left <= (r.left + r.right) // 2 < area.right and area.top <= (r.top + r.bottom) // 2 < area.bottom:
+                continue
+            u.ShowWindow(h, 9)              # SW_RESTORE
+        if u.MonitorFromWindow(h, 2) == primary:
+            continue
+        zoomed = bool(u.IsZoomed(h))
+        if zoomed:
+            u.ShowWindow(h, 9)
+        r = wt.RECT()
+        u.GetWindowRect(h, ctypes.byref(r))
+        w = min(r.right - r.left, area.right - area.left)
+        ht = min(r.bottom - r.top, area.bottom - area.top)
+        x = area.left + (area.right - area.left - w) // 2
+        y = area.top + (area.bottom - area.top - ht) // 2
+        ok = u.SetWindowPos(h, None, x, y, w, ht, 0x0014)        # NOZORDER | NOACTIVATE
+        if zoomed:
+            u.ShowWindow(h, 3)              # SW_MAXIMIZE
+        if ok:
+            count += 1
+            if moved is not None:
+                moved[h] = moved.get(h, 0) + 1
+    return count
+
+
 def bring_to_front(pids):
     """پنجره‌ی اصلی پروسه‌ها رو میاره بالا (اگه مینیمایز بود Restore می‌کنه). True اگه پنجره پیدا شد."""
     import ctypes

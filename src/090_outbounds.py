@@ -20,6 +20,7 @@ DNS_REMOTE_PRESETS = ("https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query", 
                       "https://94.140.14.14/dns-query", "tls://1.1.1.1", "tls://8.8.8.8")
 DNS_LOCAL_PRESETS = ("system", "udp://1.1.1.1", "udp://8.8.8.8", "udp://9.9.9.9", "https://1.1.1.1/dns-query")
 CUSTOM_RULE_ACTIONS = ("proxy", "direct", "block")
+RULE_SCOPES = ("tunneled", "apps", "all", "account")      # اعمال روی: برنامه‌های تونل‌شده (پیش‌فرض) / برنامه‌های انتخابی / کل سیستم
 RULE_SET_FORMATS = ("binary", "source")
 RULE_TYPE_HELP = {"domain": "دامنه‌ی دقیق، مثلا example.com",
                   "domain_suffix": "پسوند دامنه (زیردامنه‌ها هم)، مثلا example.com یا *.example.com",
@@ -65,11 +66,15 @@ def find_group(data, ref):
     return next((g for g in data.get("groups") or [] if isinstance(g, dict) and g.get("id") and group_ref(g) == ref), None)
 
 
+GROUP_POOL_MAX = 100
+
+
 def group_members(data, g):
     """members (لیست id) اگه پر باشه؛ وگرنه source (اسم ساب/گروه)؛ source خالی = همه‌ی اکانت‌ها."""
     accts = data.get("accounts") or []
     ids = g.get("members") or []
     if ids:
+        ids = set(ids)
         return [a for a in accts if a["id"] in ids]
     src = g.get("source") or ""
     if not src:
@@ -84,8 +89,15 @@ def group_mode(g):
 
 
 def group_pool(data, g):
-    """ids اعضای گروه؛ برای failover اکانت primary (اگر عضو باشد) اول می‌آید."""
-    ids = [a["id"] for a in group_members(data, g)]
+    """ids اعضای گروه؛ برای failover اکانت primary (اگر عضو باشد) اول می‌آید. گروه بزرگ = فقط GROUP_POOL_MAX تای بهتر."""
+    members = group_members(data, g)
+    ids = [a["id"] for a in members]
+    if len(ids) > GROUP_POOL_MAX:           # هزاران outbound هسته را قفل می‌کند: سالم‌های سریع‌تر، بعد تست‌نشده
+        def rank(a):
+            d = a.get("delay_ms") or 0
+            return (0, d) if d > 0 else (2 if a.get("last_test") else 1, 0)
+        keep = {a["id"] for a in sorted(members, key=rank)[:GROUP_POOL_MAX]} | {g.get("primary")}
+        ids = [i for i in ids if i in keep]
     p = g.get("primary")
     if p in ids:
         ids.remove(p)
@@ -147,13 +159,16 @@ def _tls_block(a):
     al = _alpn_list(a["alpn"])
     if al:
         t["alpn"] = al
+    fp = str(a["fp"] or "").lower()          # مقدارهای خاص Xray (مثل unsafe) را sing-box ندارد
+    if fp not in ("chrome", "firefox", "edge", "safari", "360", "qq", "ios", "android", "random", "randomized"):
+        fp = ""
     if a["tls"] == "reality":
         if not a["pbk"]:
             raise UnsupportedAccount(fa_text('Reality without public key (pbk)'))
-        t["utls"] = {"enabled": True, "fingerprint": a["fp"] or "chrome"}
+        t["utls"] = {"enabled": True, "fingerprint": fp or "chrome"}
         t["reality"] = {"enabled": True, "public_key": a["pbk"], "short_id": a["sid"]}
-    elif a["fp"]:
-        t["utls"] = {"enabled": True, "fingerprint": a["fp"]}
+    elif fp:
+        t["utls"] = {"enabled": True, "fingerprint": fp}
     return t
 
 
@@ -221,7 +236,10 @@ def account_to_outbound(a, tag=None):
         elif p == "vless":
             o.update({"uuid": a["uuid"], "packet_encoding": "xudp"})
             if a["flow"]:
-                o["flow"] = a["flow"]
+                if not a["flow"].startswith("xtls-rprx-vision"):
+                    FA_UI.setdefault("flow '{0}' is not supported by the sing-box core", "حالت جریان این اکانت ({0}) در هسته‌ی سینگ‌باکس پشتیبانی نمی‌شود")
+                    raise UnsupportedAccount(fa_text("flow '{0}' is not supported by the sing-box core").format(a["flow"]))
+                o["flow"] = "xtls-rprx-vision"       # پسوند -udp443 مخصوص Xray است؛ sing-box آن را رد می‌کند
         else:
             o["password"] = a["password"]
         tls = _tls_block(a)
@@ -431,6 +449,19 @@ def validate_rule(r, rule_set_tags=None):
                     return None, fa_text('Domain suffix is empty')
             out.append(v)
     clean = {"type": t, "value": ", ".join(out), "action": act}
+    scope = str(r.get("scope") or "tunneled").strip().lower()
+    if scope not in RULE_SCOPES:
+        return None, fa_text('Invalid rule scope: {0}').format(scope)
+    if scope != "tunneled":                 # قانون قدیمی بدون این کلیدها می‌ماند
+        clean["scope"] = scope
+    if scope == "apps":                     # لیست خالی = قانون غیرفعال (حذف نمی‌شود و «کل سیستم» هم نمی‌شود)
+        ids = r.get("apps")
+        clean["apps"] = [str(x) for x in ids if str(x).strip()] if isinstance(ids, list) else []
+    if scope == "account":                  # RA1: ترافیکِ همین اکانت‌ها (لیست خالی = غیرفعال)
+        if act == "proxy":
+            return None, fa_text('Account rules can only use block or direct')
+        ids = r.get("accounts")
+        clean["accounts"] = [str(x) for x in ids if str(x).strip()] if isinstance(ids, list) else []
     note = str(r.get("note", "")).strip()[:80]
     if note:
         clean["note"] = note

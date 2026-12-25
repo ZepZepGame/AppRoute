@@ -12,6 +12,7 @@ class IconGrid(tk.Canvas):
         self.ids, self.sigs, self._wrap = [], {}, {}
         self._last_sel, self._job, self._drag, self._tip, self._tip_job, self._tip_iid = None, None, None, None, None, None
         self.yscroll = None
+        self._box, self._box_job = None, None                    # DS-3: کادر انتخاب
         self.configure(yscrollincrement=20)
         self.bind("<Configure>", lambda e: self.request())
         self.bind("<ButtonPress-1>", self.on_press)
@@ -91,7 +92,7 @@ class IconGrid(tk.Canvas):
             shown.add(iid)
             x, y = (n % self.cols) * self.cell_w, (n // self.cols) * self.cell_h
             img, state, text = self.app.icon_view_state(it, self.app.icon_px())
-            sig = (x, y, self.cell_w, self.cell_h, it["name"], state, text, iid in allsel, str(img))
+            sig = (x, y, self.cell_w, self.cell_h, self.app.group_label(it).strip(), state, text, iid in allsel, str(img))
             if self.sigs.get(iid) != sig:
                 self.draw_cell(iid, it, sig, img)
         for iid in [i for i in self.sigs if i not in shown]:
@@ -174,6 +175,15 @@ class IconGrid(tk.Canvas):
         self.app.close_editor(True)
         self.app.rename_cancel()
         was = bool(iid) and self.app.tree.selection() == (iid,)      # U7: قبل از این کلیک انتخاب بود؟
+        self.box_end()
+        if not iid:                                       # DS-3: فضای خالی = شروع کادر (Ctrl = افزودن)
+            base = set(self.app.tree.selection()) if ctrl else set()
+            if not ctrl:
+                self.select(None)
+            self._drag = None
+            self._box = {"x": self.canvasx(e.x), "y": self.canvasy(e.y), "ex": e.x, "ey": e.y,
+                         "base": base, "on": False}
+            return
         if iid and ctrl:                                  # 9C.4: Ctrl+کلیک = اضافه/حذف از انتخاب
             self.toggle(iid)
             self._drag = None
@@ -189,7 +199,54 @@ class IconGrid(tk.Canvas):
             self._anchor = iid
         self._drag = {"iid": iid, "x": e.x, "y": e.y, "on": False, "was": was} if iid else None
 
+    # ---------- DS-3: کادر انتخاب ----------
+    def box_update(self):
+        b = self._box
+        if not b:
+            return
+        x, y = self.canvasx(b["ex"]), self.canvasy(b["ey"])
+        hits = box_cells(b["x"], b["y"], x, y, self.cols, self.cell_w, self.cell_h, len(self.ids))
+        want = b["base"] | {self.ids[n] for n in hits}
+        sel = [i for i in self.ids if i in want]
+        tree = self.app.tree
+        if set(tree.selection()) != set(sel):
+            tree.selection_set(*sel)
+            now = tree.selection()
+            self._last_sel = now[0] if now else None      # وگرنه redraw به اولین انتخاب‌شده اسکرول می‌کند
+            if now:
+                tree.focus(now[0])
+        self.redraw()
+        pal = getattr(self.app, "_pal", None) or {}
+        self.delete("band")
+        self.create_rectangle(b["x"], b["y"], x, y, outline=pal.get("accent", "#1a73e8"), dash=(4, 3), tags="band")
+
+    def box_tick(self):
+        self._box_job = None
+        b = self._box
+        if not b or 0 <= b["ey"] <= self.winfo_height():
+            return
+        self.scroll(-1 if b["ey"] < 0 else 1)
+        self.box_update()
+        self._box_job = self.after(60, self.box_tick)
+
+    def box_end(self):
+        self._box = None
+        if self._box_job:
+            self.after_cancel(self._box_job)
+            self._box_job = None
+        self.delete("band")
+
     def on_drag(self, e):
+        b = self._box
+        if b:
+            b["ex"], b["ey"] = e.x, e.y
+            if not b["on"] and abs(self.canvasx(e.x) - b["x"]) + abs(self.canvasy(e.y) - b["y"]) < DRAG_SLOP:
+                return
+            b["on"] = True
+            self.box_update()
+            if not 0 <= e.y <= self.winfo_height() and not self._box_job:
+                self._box_job = self.after(60, self.box_tick)
+            return
         d = self._drag
         if not d or (not d["on"] and abs(e.x - d["x"]) + abs(e.y - d["y"]) < 8):
             return
@@ -209,9 +266,15 @@ class IconGrid(tk.Canvas):
         self.create_line(x, row * self.cell_h + 4, x, (row + 1) * self.cell_h - 4, fill="#1a73e8", width=3, tags="drop")
 
     def on_release(self, _e):
+        if self._box:
+            self.box_end()
+            return
         d, self._drag = self._drag, None
         self.delete("drop")
         self.configure(cursor="")
+        if d and not d["on"] and self.at(_e) == d["iid"] and self.on_name(_e) and self.app.group_is_lead(d["iid"]):
+            self.app.group_toggle(d["iid"])               # NW2: کلیک روی نام سرگروه = باز/بسته
+            return
         if d and not d["on"] and d.get("was") and self.at(_e) == d["iid"] and self.on_name(_e):
             iid = d["iid"]
             self.app.rename_later(iid, lambda: self.rename(iid))

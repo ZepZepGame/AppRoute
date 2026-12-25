@@ -406,10 +406,152 @@ def account_to_link(a):
 _RE_SCHEME = re.compile(r"(?i)\b[a-z][a-z0-9+.\-]*://")
 
 
+# ---------- کانفیگ استاندارد وایرگارد (.conf) ----------
+_RE_WG_IFACE = re.compile(r"(?im)^[ \t]*\[Interface\][ \t]*(?:[#;].*)?\r?$")
+_WG_AMNEZIA = ("jc", "jmin", "jmax", "s1", "s2", "s3", "s4", "h1", "h2", "h3", "h4")
+
+
+def is_wireguard_conf(text):
+    text = text or ""
+    return bool(_RE_WG_IFACE.search(text)) and "privatekey" in text.lower()
+
+
+def parse_wireguard_conf(text, name=""):
+    """متن فایل .conf -> اکانت. پیام خطاها هیچ مقداری (کلید) را چاپ نمی‌کنند."""
+    iface, peers, cur = {}, [], None
+    for line in (text or "").replace("\ufeff", "").splitlines():
+        line = line.strip()
+        m = re.match(r"#\s*Name\s*=\s*(.+)", line, re.I)
+        if m:
+            name = name or m.group(1).strip()
+        line = re.split(r"\s*[#;]", line, maxsplit=1)[0].strip()
+        if line.lower() == "[interface]":
+            cur = iface
+        elif line.lower() == "[peer]":
+            cur = {}
+            peers.append(cur)
+        elif "=" in line and cur is not None:
+            k, _, v = line.partition("=")
+            k, v = k.strip().lower(), v.strip()
+            cur[k] = f"{cur[k]},{v}" if k in cur else v       # Address چندخطی
+    peer = next((p for p in peers if p.get("endpoint")), None)
+    if not iface.get("privatekey") or not peer or not peer.get("publickey") or not iface.get("address"):
+        raise ValueError(fa_text('Incomplete WireGuard config (PrivateKey, Address, PublicKey and Endpoint are required)'))
+    if any(k in iface for k in _WG_AMNEZIA):
+        raise ValueError(fa_text('This is an AmneziaWG config, which is not supported'))
+    host, port = _split_hostport(peer["endpoint"])
+    a = new_account(protocol="wireguard", address=host, port=port)
+    ex = a["extra"]
+    ex["secretKey"], ex["publicKey"] = iface["privatekey"], peer["publickey"]
+    ex["address"] = [x if "/" in x else x + ("/128" if ":" in x else "/32")
+                     for x in (p.strip() for p in iface["address"].split(",")) if x]
+    if peer.get("presharedkey"):
+        ex["presharedKey"] = peer["presharedkey"]
+    res = [x.strip() for x in (peer.get("reserved") or iface.get("reserved") or "").split(",") if x.strip()]
+    if res:
+        ex["reserved"] = [int(x) for x in res if x.isdigit()]
+    if iface.get("mtu", "").isdigit():
+        ex["mtu"] = int(iface["mtu"])
+    return _finish(a, name)
+
+
+def wireguard_conf_file(path):
+    """فایل .conf وایرگارد است؟ (بقیه‌ی .conf ها مثل قبل رفتار می‌کنند)"""
+    if not path.lower().endswith(".conf"):
+        return False
+    try:
+        with open(path, "rb") as f:
+            return is_wireguard_conf(f.read(100000).decode("utf-8-sig", "replace"))
+    except OSError:
+        return False
+
+
+# CL1: اشتراک Clash (YAML با فهرست proxies)
+_CLASH_TYPES = {"vless": "vless", "vmess": "vmess", "trojan": "trojan", "ss": "shadowsocks",
+                "hysteria2": "hysteria2", "tuic": "tuic", "socks5": "socks", "http": "http"}
+
+
+def clash_proxy_to_account(p):
+    def s(d, k):
+        v = d.get(k)
+        if isinstance(v, list):
+            v = v[0] if v else ""
+        return "" if v is None or isinstance(v, dict) else str(v)
+
+    def sub(k):
+        v = p.get(k)
+        return v if isinstance(v, dict) else {}
+    proto = _CLASH_TYPES.get(s(p, "type").lower())
+    if not proto or p.get("plugin"):
+        raise ValueError(fa_text('Clash proxy type or plugin is not supported'))
+    if not s(p, "server") or not s(p, "port").isdigit():
+        raise ValueError(fa_text('Incomplete address/port'))
+    a = new_account(protocol=proto, address=s(p, "server"), port=int(s(p, "port")), uuid=s(p, "uuid"),
+                    password=s(p, "password"), username=s(p, "username"), flow=s(p, "flow"))
+    if proto in ("vmess", "shadowsocks"):
+        a["method"] = s(p, "cipher") or "auto"
+        a["alterId"] = s(p, "alterId") or 0
+    net = s(p, "network").lower() or "tcp"
+    opts = sub(net + "-opts")
+    headers = opts.get("headers") if isinstance(opts.get("headers"), dict) else {}
+    a["path"], a["host"] = s(opts, "path"), s(headers, "Host") or s(opts, "host")
+    if net == "ws" and _truthy(opts.get("v2ray-http-upgrade", "0")):
+        net = "httpupgrade"
+    elif net == "grpc":
+        a["serviceName"] = s(opts, "grpc-service-name")
+    elif net == "http":
+        net, a["headerType"] = "tcp", "http"
+    net = _NET_ALIASES.get(net, net)
+    if net not in TUNNEL_NETWORKS:
+        raise ValueError(fa_text('Clash transport is not supported'))
+    a["network"] = net
+    reality = sub("reality-opts")
+    if reality:
+        a["tls"], a["pbk"], a["sid"] = "reality", s(reality, "public-key"), s(reality, "short-id")
+    elif proto in ("trojan", "hysteria2", "tuic") or _truthy(p.get("tls", "0")):
+        a["tls"] = "tls"
+    a["sni"] = s(p, "servername") or s(p, "sni")
+    alpn = p.get("alpn")
+    a["alpn"] = ",".join(map(str, alpn)) if isinstance(alpn, list) else s(p, "alpn")
+    a["fp"] = s(p, "client-fingerprint")
+    a["allowInsecure"] = _truthy(p.get("skip-cert-verify", "0"))
+    for src, dst in (("obfs", "obfs"), ("obfs-password", "obfs-password"), ("ports", "mport"),
+                     ("congestion-controller", "congestion_control"), ("udp-relay-mode", "udp_relay_mode")):
+        if proto in ("hysteria2", "tuic") and s(p, src):
+            a["extra"][dst] = s(p, src)
+    return _finish(a, s(p, "name"))
+
+
+def parse_clash(text):
+    try:
+        import yaml
+    except ImportError:
+        return [], [(1, fa_text('PyYAML is not installed; Clash subscriptions cannot be read'))]
+    try:
+        # BaseLoader: همه‌چیز رشته می‌ماند (short-id مثل 0123 عدد نشود)
+        items = (yaml.load(text, Loader=yaml.BaseLoader) or {}).get("proxies") or []
+    except (yaml.YAMLError, AttributeError, RecursionError):
+        return [], [(1, fa_text('The Clash file is not valid YAML'))]
+    accts, errors = [], []
+    for n, p in enumerate(items if isinstance(items, list) else [], 1):
+        try:
+            accts.append(clash_proxy_to_account(p if isinstance(p, dict) else {}))
+        except ValueError as e:
+            errors.append((n, str(e)))
+    return accts, errors
+
+
 def parse_text_blob(text):
     """متن چندخطی/پیست‌شده (لینک‌ها، یا کل لیست در یک بلاک base64) -> (accounts, errors).
     errors = [(شماره‌خط, پیام)]. هرگز exception نمی‌ده."""
     text = (text or "").replace("\ufeff", "").strip()
+    if is_wireguard_conf(text):
+        try:
+            return [parse_wireguard_conf(text)], []
+        except ValueError as e:
+            return [], [(1, str(e))]
+    if re.search(r"(?m)^proxies[ \t]*:", text):
+        return parse_clash(text)
     if text and "://" not in text:
         try:
             dec = b64decode_text(text)

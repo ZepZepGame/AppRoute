@@ -4,6 +4,8 @@
     # Disconnect = core_action("Stop") (همان مسیر امن قبلی)؛ اگر Lockdown روشن است اول می‌پرسد.
     # R6: آدرس اشتراک/سرور/UUID هرگز در پیام یا لاگ نمی‌رود (فقط اسم اکانت و کد کشور).
     CONNECT_WAIT_TICKS = 600          # حداکثر انتظار برای پایان تست‌ها: 600 x 1s
+    FA_UI.setdefault('Your default account "{0}" is not responding well. Switch the default to "{1}"?\nNo = keep your account (nothing is moved).',
+                     'اکانت پیش‌فرض تو «{0}» درست جواب نمی‌دهد. پیش‌فرض به «{1}» عوض شود؟\nخیر = همان اکانت خودت بماند (چیزی جابه‌جا نمی‌شود).')
 
     def connect_is_on(self):
         """«وصل» = هسته روشن است، از هر راهی که روشن شده باشد (Connect، اجرای برنامه‌ی تونلی، منوی Core)."""
@@ -168,7 +170,10 @@
     def connect_step_pick(self, tested=False):
         if not self.tstore.accounts:
             return self.connect_fail(fa_text('No account yet. Copy a subscription or vless/vmess/... link and press Connect again.'))
-        da = self.tstore.get_account(self.tstore.data.get("default_account") or "")
+        ref = self.tstore.data.get("default_account") or ""
+        if str(ref).startswith(GROUP_PREFIX) and find_group(self.tstore.data, ref):
+            return self.connect_step_pre()                       # FX1: گروهی که کاربر پیش‌فرض کرده، دست نمی‌خورد
+        da = self.tstore.get_account(ref)
         if da and not is_dead(da) and self.connect_level(da) not in ("bad", "warn"):
             return self.connect_step_pre()                       # اکانت پیش‌فرض خود کاربر سالم است: دست نمی‌زنیم
         cands, ranks = self.connect_candidates()
@@ -181,6 +186,10 @@
         if ranks[0] == 1 and not messagebox.askyesno(
                 "Connect", fa_text('Only suspicious/unstable accounts are left; connect with "{0}"?').format(best.get('name') or '?'), parent=self):
             return self.connect_fail(fa_text('Cancelled.'), quiet=True)
+        if da and da["id"] != best["id"] and not messagebox.askyesno(          # FX1: انتخاب کاربر بی‌اجازه عوض نشود
+                "Connect", fa_text('Your default account "{0}" is not responding well. Switch the default to "{1}"?\nNo = keep your account (nothing is moved).').format(
+                    da.get('name') or '?', best.get('name') or '?'), parent=self):
+            return self.connect_step_pre()
         self.tstore.set_default(best["id"])
         self.tstore.save()
         self.log(f"connect: default account -> {best['id'][:6]} ({best.get('delay_ms')} ms)")
@@ -276,6 +285,20 @@
         except Exception as e:                                    # هر خطای غیرمنتظره = پیام ساده، نه کرش
             self.connect_fail(fa_text('Connection failed ({0}).').format(type(e).__name__))
 
+    def auto_connect_startup(self):
+        """AC1: اتصال خودکار موقع باز شدن (تنظیم auto_connect، پیش‌فرض خاموش). بدون پرسش کلیپ‌بورد."""
+        ready = (self.settings.get("auto_connect", False) and not getattr(self, "_cx_busy", False)
+                 and not self.connect_is_on() and self.admin and self.core.installed() and self.tstore.accounts)
+        if not ready:
+            return self.quick_check_startup()
+        self._cx_busy, self._user_off = True, False
+        self.connect_sync()
+        self.log("connect: auto start")
+        try:
+            self.connect_step_pick()
+        except Exception as e:
+            self.connect_fail(fa_text('Connection failed ({0}).').format(type(e).__name__))
+
     def connect_running_apps(self):
         """اسم برنامه‌هایی که همین الان روی تونل در حال اجرا هستند."""
         names = []
@@ -285,29 +308,149 @@
                 names.append(str(it.get("name") or "?"))
         return names
 
+    # ---------- توقف هسته: اگر چیزی مانع است فهرستش نشان داده می‌شود و کاربر می‌تواند اجباری متوقف کند ----------
+    def stop_blockers(self):
+        """-> [(نوع, کلید, اسم, مسیر برای آیکون, علت)]؛ خالی = توقف بدون سؤال."""
+        rows = []
+        if self.lockdown_on():
+            rows.append(("lockdown", None, "Lockdown", "", fa_text("Without the core the internet is cut")))
+        if self.tunnel_all_on():
+            rows.append(("all", None, fa_text("System tunnel"), "", fa_text("Turns the core on again")))
+        if self.sysproxy_ref():
+            rows.append(("sysproxy", None, fa_text("System proxy"), "", fa_text("Turns the core on again")))
+        for g in self.guards():
+            if (g.get("tunnel") or "") not in ("", "off"):
+                k = traffic_app_key(g["path"])
+                rows.append(("guard", k, g.get("name") or traffic_app_name(k), g["path"], fa_text("Restricted to the tunnel")))
+        for b in self.blocked_list():
+            k = traffic_app_key(b["path"])
+            rows.append(("block", k, b.get("name") or traffic_app_name(k), b["path"], fa_text("Internet blocked")))
+        for iid in list(self.tunnel_live):
+            it = self.get(iid)
+            if not it or not (self.states.get(iid) == "running" or self.shared_exe_alive(iid)):
+                continue
+            if self.inst_on(it):
+                why = fa_text("Own proxy port: close and reopen it after stopping")
+            elif it.get("strict"):
+                why = fa_text("Running, \"tunnel only\" lock")
+            else:
+                why = fa_text("Running on the tunnel")
+            rows.append(("app", iid, str(it.get("name") or "?"), item_exe(it), why))
+        return rows
+
+    def stop_blockers_dialog(self, rows):
+        """-> True اگر کاربر «آزاد کن و متوقف کن» را زد. از Mini/کنار ساعت هم دیده می‌شود."""
+        if getattr(self, "_stop_dlg", False):
+            return False
+        self._stop_dlg = True
+        try:
+            dlg = tk.Toplevel(self)
+            dlg.title(fa_text("Stop the connection"))
+            dlg.resizable(False, False)
+            hidden = self.state() in ("withdrawn", "iconic")
+            if not hidden:
+                dlg.transient(self)
+            ans = [False]
+
+            def pick(value):
+                ans[0] = value
+                dlg.destroy()
+            frm = ttk.Frame(dlg, padding=14)
+            frm.pack(fill="both", expand=True)
+            ttk.Label(frm, wraplength=470, text=fa_text("These keep the connection on:")).pack(fill="x", pady=(0, 8))
+            box = ttk.Frame(frm)
+            box.pack(fill="both", expand=True)
+            tv = ttk.Treeview(box, columns=("why",), height=min(max(len(rows), 3), 10), selectmode="none")
+            tv.heading("#0", text=fa_text("Program"))
+            tv.heading("why", text=fa_text("Reason"))
+            tv.column("#0", width=190)
+            tv.column("why", width=290)
+            sb = ttk.Scrollbar(box, orient="vertical", command=tv.yview)
+            tv.configure(yscrollcommand=sb.set)
+            tv.pack(side="left", fill="both", expand=True)
+            sb.pack(side="right", fill="y")
+            ids = []
+            for _kind, _key, name, path, why in rows:
+                ids.append(tv.insert("", "end", text=" " + name, values=(why,)))
+
+            def icons():
+                if not dlg.winfo_exists():
+                    return
+                keep = []
+                for iid, (_kind, _key, name, path, _why) in zip(ids, rows):
+                    img = self.mini_app_icon(path or name, name, 16)[0]
+                    keep.append(img)
+                    tv.item(iid, image=img)
+                tv._imgs = keep
+            icons()
+            for ms in (500, 1500):                 # آیکون‌ها در پس‌زمینه استخراج می‌شوند
+                dlg.after(ms, icons)
+            ttk.Label(frm, wraplength=470, text=fa_text("If you stop anyway, these restrictions are removed and the programs connect directly with your real IP.")).pack(fill="x", pady=(10, 8))
+            bf = ttk.Frame(frm)
+            bf.pack()
+            ttk.Button(bf, text=fa_text("Free them and stop"), command=lambda: pick(True)).pack(side="left", padx=4)
+            first = ttk.Button(bf, text=fa_text("Cancel"), command=lambda: pick(False))
+            first.pack(side="left", padx=4)
+            dlg.bind("<Escape>", lambda e: pick(False))
+            dlg.update_idletasks()
+            if hidden:
+                x = max(0, (dlg.winfo_screenwidth() - dlg.winfo_reqwidth()) // 2)
+                y = max(0, (dlg.winfo_screenheight() - dlg.winfo_reqheight()) // 3)
+                dlg.geometry(f"+{x}+{y}")
+            else:
+                self._center(dlg)
+            dlg.attributes("-topmost", True)
+            self._modal(dlg, first)
+            return ans[0]
+        finally:
+            self._stop_dlg = False
+
+    def stop_force(self, rows):
+        """محدودیت‌های فهرست‌شده را برمی‌دارد تا هسته خاموش بماند. -> False = توقف انجام نشود."""
+        live, user_off = dict(self.tunnel_live), getattr(self, "_user_off", False)
+        self._user_off = True                    # قانون‌ها/رصد ترافیک هسته را دوباره روشن نکنند
+        self.tunnel_live.clear()                 # پیش از Lockdown، وگرنه lockdown_resync هسته را بالا می‌آورد
+        if self.lockdown_on() and not self.lockdown_turn_off():
+            self.tunnel_live.update(live)
+            self._user_off = user_off
+            return False
+        kinds = {r[0] for r in rows}
+        guards = [r[1] for r in rows if r[0] == "guard"]
+        blocked = [r[1] for r in rows if r[0] == "block"]
+        if guards:
+            self.guard_set(guards, None, apply=False)
+        if blocked:
+            self.block_set(blocked, False, apply=False)
+        if "all" in kinds:
+            self.settings["tunnel_all"] = False
+            self.tunnel_all_button_sync()
+        if "sysproxy" in kinds:
+            self.settings["sysproxy"] = "off"
+            self._sp_sig = None
+            try:
+                self.sysproxy_clear("forced stop")
+                self.v_sysproxy.set(self.sysproxy_label())
+            except Exception as e:
+                self.log(f"system proxy: clear failed: {type(e).__name__}")
+        for kind, iid, name, _path, _why in rows:
+            it = self.get(iid) if kind == "app" else None
+            if it and it.get("strict"):
+                if self.lock_remove(it):
+                    it["strict"] = False
+                else:
+                    self.flash(fa_text('The lock of "{0}" was not removed (Administrator needed).').format(name), 10)
+        self.killswitch_release()
+        self._gd_sig = repr(([], []))            # guard_watch: چیزی برای همگام‌سازی نمانده
+        self.save_soon()
+        self.log(f"connect: forced stop, {len(rows)} restriction(s) removed")
+        return True
+
     def connect_stop(self):
         if self._core_busy:
             return
-        # Guard/Block، System tunnel و System proxy هسته را خودشان دوباره روشن می‌کنند (guard_watch)؛ قطع کردن فقط یک وقفه‌ی نشت‌دار می‌شد
-        if self.guards_active() or self.tunnel_all_on() or self.sysproxy_ref():
-            messagebox.showinfo(
-                "Disconnect", fa_text('The connection stays on because System tunnel, System proxy or a program restriction is active. Turn them off first, then disconnect.'),
-                parent=self)
-            return
-        apps = self.connect_running_apps()
-        if apps:
-            shown = "\n".join(apps[:8]) + ("\n..." if len(apps) > 8 else "")
-            if not messagebox.askyesno(
-                    "Disconnect", fa_text('These programs are running on the tunnel:\n\n{0}\n\nIf you disconnect, they lose the VPN and their internet is blocked until you connect again or close them. Disconnect?').format(shown),
-                    icon="warning", default="no", parent=self):
-                return
-        if self.lockdown_on():
-            ans = messagebox.askyesnocancel(
-                "Disconnect",
-                fa_text('Lockdown is on; Disconnect will cut the internet.\n\nYes = restore internet and disconnect\nNo = only disconnect (internet stays blocked until Restore internet)\nCancel'), parent=self)
-            if ans is None:
-                return
-            if ans and not self.lockdown_turn_off():
+        rows = self.stop_blockers()
+        if rows:
+            if not self.stop_blockers_dialog(rows) or self._core_busy or not self.stop_force(rows):
                 return
         self._connected = False
         self._user_off = True                    # رصد ترافیک هسته را دوباره روشن نکند

@@ -31,6 +31,7 @@
         self._test_stat = {"kind": "speed", "n": len(targets), "done": 0, "ok": 0, "bad": 0, "err": ""}
         self.test_bar.config(maximum=len(targets), value=0)
         self.test_cancel_btn.state(["!disabled"])
+        self.acc_progress_sync()
         self.tun_status.config(text=f"Speed test 0/{len(targets)} ...")
 
         def job():
@@ -99,11 +100,12 @@
         self.test_bar["value"] = st["done"]
         if not getattr(self, "_acc_refresh_pending", False):
             self._acc_refresh_pending = True
-            self.after(400, self._acc_refresh_later)
+            self.after(self._acc_gap, self._acc_refresh_later)
 
     def acc_speed_done(self, ok, res):
         self._test_busy = False
         self.test_cancel_btn.state(["disabled"])
+        self.acc_progress_sync()
         self._tcore_last = time.time()
         self.after(int(self.test_cfg("test_core_idle_s")) * 1000 + 500, self.tcore_idle_check)
         st = self._test_stat
@@ -138,6 +140,7 @@
         self._test_stat = {"kind": "info", "n": len(targets), "done": 0, "ok": 0, "bad": 0, "err": ""}
         self.test_bar.config(maximum=len(targets), value=0)
         self.test_cancel_btn.state(["!disabled"])
+        self.acc_progress_sync()
         self.tun_status.config(text=f"Info 0/{len(targets)} ...")
 
         def job():
@@ -182,11 +185,12 @@
         self.tun_status.config(text=f"Info {st['done']}/{st['n']}   OK {st['ok']} · Failed {st['bad']}")
         if not getattr(self, "_acc_refresh_pending", False):
             self._acc_refresh_pending = True
-            self.after(400, self._acc_refresh_later)
+            self.after(self._acc_gap, self._acc_refresh_later)
 
     def acc_info_done(self, ok, res):
         self._test_busy = False
         self.test_cancel_btn.state(["disabled"])
+        self.acc_progress_sync()
         self._tcore_last = time.time()
         self.after(int(self.test_cfg("test_core_idle_s")) * 1000 + 500, self.tcore_idle_check)
         st = self._test_stat
@@ -206,7 +210,9 @@
         self.save_soon()
         self.acc_refresh()
 
-    def test_core_ready(self):
+    FA_UI.setdefault(" · not tested (test core restarted) {0}", " · تست‌نشده (هسته‌ی تست دوباره راه افتاد) {0}")
+
+    def test_core_ready(self, keep=False):
         """thread پس‌زمینه: هسته‌ی جداگانه‌ی تست (کانفیگ test: همه‌ی اکانت‌ها، بدون TUN/Admin) رو بالا میاره.
         -> (tags {id: tag}, skipped {id: علت}, ClashApi). هسته‌ی زنده‌ی تونل دست‌نخورده می‌مونه."""
         if self.tcore is None:
@@ -220,6 +226,9 @@
             cfg, info = build(sess)
             key = json.dumps(cfg, sort_keys=True)
             if not (tc.running() and key == self._tcore_key):
+                # keep = دانلود اشتراک وسط تست: هسته‌ی در حال اجرا ری‌استارت نشود وگرنه بقیه‌ی تست‌ها می‌شکند
+                if keep and self._test_busy and tc.running() and self._tcore_info:
+                    return self._tcore_info["tags"], self._tcore_info["skipped"], tc.clash
                 if tc.running():                                  # اکانت‌ها عوض شدن: ری‌استارت با پورت تازه
                     tc.stop()
                     sess = tc.new_session()
@@ -229,7 +238,10 @@
                 self._tcore_key = None
                 tc.start(path, sess)
                 self._tcore_key = key
+                self._tcore_info = info
             return info["tags"], info["skipped"], tc.clash
+
+    _tcore_info = None
 
     def tcore_idle_check(self):
         tc = self.tcore

@@ -18,14 +18,15 @@
         ttk.Combobox(g, textvariable=self.conn_app, state="readonly", width=20,
                      postcommand=lambda: self.conn_fill_apps(g)).pack(side="left", padx=4)
         self._conn_box = g.pack_slaves()[-1]
+        self.i18n_combo(self._conn_box, self.conn_app, ("All",), static=False)            # UI3-9
         g = bar.add_group()
         ttk.Label(g, text="Filter:").pack(side="left")
         self.conn_q = tk.StringVar()
         ttk.Entry(g, textvariable=self.conn_q, width=22).pack(side="left", padx=4)
         ttk.Button(bar.add_group(), text="Close selected", command=lambda: self.conn_close(False)).pack(side="left")
         ttk.Button(bar.add_group(), text="Close all", command=lambda: self.conn_close(True)).pack(side="left")
-        self.conn_lbl = ttk.Label(bar.add_group(), text="")
-        self.conn_lbl.pack(side="left")
+        self.conn_count_lbl = ttk.Label(bar.add_group(), text="")      # نام جدا از self.conn_lbl (نشانگر اتصال، 250/362)
+        self.conn_count_lbl.pack(side="left")
         box = ttk.Frame(cp)
         box.pack(fill="both", expand=True)
         tv = self.conn_tree = ttk.Treeview(box, columns=[c[0] for c in self.CONN_COLS], show="headings", selectmode="extended")
@@ -49,6 +50,7 @@
         self.clog_level = tk.StringVar(value="all")
         lv = ttk.Combobox(g, textvariable=self.clog_level, state="readonly", width=8, values=("all", "info", "warn", "error"))
         lv.pack(side="left", padx=4)
+        self.i18n_combo(lv, self.clog_level, ("all", "info", "warn", "error"))        # UI3-9
         g = bar.add_group()
         ttk.Label(g, text="Search:").pack(side="left")
         self.clog_q = tk.StringVar()
@@ -81,7 +83,7 @@
 
     def conn_fill_apps(self, group):
         self._conn_apps = {it["name"]: it["id"] for it in self.items}
-        self._conn_box.configure(values=["All"] + list(self._conn_apps))
+        self._conn_box.configure(values=[ui_word("All")] + list(self._conn_apps))
 
     def conn_log_tick(self):
         """هر ثانیه، فقط وقتی زیرتب Connections دیده می‌شه."""
@@ -91,7 +93,7 @@
             if visible:
                 if not self.core.running() or not self.core.clash:
                     self.conn_show([])
-                    self.conn_lbl.config(text=fa_text('Core is off'))
+                    self.conn_count_lbl.config(text=fa_text('Core is off'))
                 elif not self._conn_busy:
                     self._conn_busy = True
 
@@ -100,7 +102,7 @@
                         if ok:
                             self.conn_show(res.get("connections") or [])
                         else:
-                            self.conn_lbl.config(text=str(res)[:60])
+                            self.conn_count_lbl.config(text=str(res)[:60])
                     self.run_bg(self.core.clash.connections, done)
         except Exception as e:
             self.log(f"connections view error: {type(e).__name__}: {e}")
@@ -139,14 +141,33 @@
         gone = set(tv.get_children()) - set(keep)
         if gone:
             tv.delete(*gone)
-        self.conn_lbl.config(text=f"{len(keep)} connections")
+        self.conn_count_lbl.config(text=fa_text('{0} connections').format(len(keep)))
+        self.conn_empty_hint(not keep)
+
+    FA_UI.setdefault("{0} connections", "{0} اتصال")
+    FA_UI.setdefault("No open connections", "اتصال بازی نیست")
+    FA_UI.setdefault("Core is off. Connections show here after Start.",
+                     "هسته خاموش است. اتصال‌ها بعد از شروع این‌جا دیده می‌شوند.")
+
+    def conn_empty_hint(self, empty):
+        """UI3-8: متن راهنما در جدول خالی اتصال‌ها."""
+        lbl = getattr(self, "_conn_empty", None)
+        if not empty:
+            if lbl is not None:
+                lbl.place_forget()
+            return
+        if lbl is None:
+            lbl = self._conn_empty = ttk.Label(self.conn_tree, style="Dim.TLabel", justify="center", wraplength=520)
+        text = "No open connections" if self.core.running() else "Core is off. Connections show here after Start."
+        lbl.configure(text=fa_text(text))
+        lbl.place(relx=0.5, rely=0.45, anchor="center")
 
     def conn_close(self, everything):
         clash = self.core.clash if self.core.running() else None
         ids = list(self.conn_tree.get_children() if everything else self.conn_tree.selection())
         if not clash or not ids:
             return
-        filtered = self.conn_app.get() != "All" or self.conn_q.get().strip()
+        filtered = ui_canon(self.conn_app.get()) != "All" or self.conn_q.get().strip()
 
         def job():
             if everything and not filtered:
@@ -157,11 +178,11 @@
 
         def done(ok, res):
             if not ok:
-                self.conn_lbl.config(text=str(res)[:60])
+                self.conn_count_lbl.config(text=str(res)[:60])
         self.run_bg(job, done)
 
     def clog_match(self, line):
-        want, q = self.clog_level.get(), self.clog_q.get().strip().lower()
+        want, q = ui_canon(self.clog_level.get()), self.clog_q.get().strip().lower()
         if want != "all" and LOG_RANK[log_level_of(line)] < LOG_RANK[want]:
             return False
         return not q or q in line.lower()
@@ -251,9 +272,10 @@
             else:
                 EditEntry(frm, v[k], width=40).grid(row=r, column=2, sticky="w", pady=3)
         ttk.Label(frm, text="Mode").grid(row=5, column=1, sticky="w", pady=3, padx=(0, 8))      # 9C.7
-        ttk.Combobox(frm, textvariable=v["mode"], state="readonly", width=38,
-                     values=["auto", "failover"]).grid(row=5, column=2, sticky="w", pady=3)
-        info = ttk.Label(frm, foreground="#666666")
+        mode_box = ttk.Combobox(frm, textvariable=v["mode"], state="readonly", width=38)
+        mode_box.grid(row=5, column=2, sticky="w", pady=3)
+        self.i18n_combo(mode_box, v["mode"], ("auto", "failover"))                    # UI3-9
+        info = ttk.Label(frm, style="Dim.TLabel")                  # UI3-2
         info.grid(row=6, column=1, columnspan=2, sticky="w")
 
         def groups():
@@ -316,7 +338,7 @@
                     g = {"id": uuid.uuid4().hex[:12]}
                     groups().append(g)
                 g.update(name=v["name"].get().strip() or "Auto", interval_s=interval, tolerance_ms=tol, url=url,
-                         mode="failover" if v["mode"].get() == "failover" else "auto", primary=state["primary"],
+                         mode="failover" if ui_canon(v["mode"].get()) == "failover" else "auto", primary=state["primary"],
                          members=state["members"] if src == MEMBERS else [], source="" if src in (ALL, MEMBERS) else src)
             state["id"] = g["id"]
             self.tstore.save()
@@ -362,9 +384,10 @@
         self._center(dlg, 640)
 
     # ---------- 7.9: زیرتب Subscriptions ----------
-    SUB_COLS = (("name", "Name", 150), ("host", "Server", 170), ("count", "Accounts", 70), ("usage", "Used / Total (GB)", 120),
-                ("expire", "Expires", 90), ("last", "Last update", 120), ("auto", "Auto (min)", 75), ("via", "Via", 110),
-                ("status", "Status", 220))
+    SUB_COLS = (("name", "Name", 150), ("host", "Server", 170), ("count", "Accounts", 70), ("healthy", "Healthy", 70),
+                ("got", "Link access", 110),
+                ("last", "Last update", 120), ("via", "Via", 110), ("usage", "Used / Total (GB)", 120),
+                ("expire", "Expires", 90), ("auto", "Auto (min)", 75), ("status", "Status", 220))
 
     def build_subs_page(self, page):
         bar = WrapBar(page)
@@ -388,6 +411,39 @@
         box.columnconfigure(0, weight=1)
         tv.bind("<Double-1>", lambda e: self.sub_edit())
         tv.bind("<Delete>", lambda e: self.sub_delete())
+        tv.bind("<Button-3>", self.sub_context)
+
+    def sub_account_ids(self):
+        """id همه‌ی اکانت‌های اشتراک‌های انتخاب‌شده."""
+        sids = set(self.sub_tree.selection())
+        with self.tstore.lock:
+            return [a["id"] for a in self.tstore.accounts if a.get("sub_id") in sids]
+
+    def sub_context(self, e):
+        tv = self.sub_tree
+        row = tv.identify_row(e.y)
+        if not row:
+            return None
+        if row not in tv.selection():
+            tv.selection_set(row)
+        tv.focus_set()
+        tv.focus(row)
+        m = tk.Menu(self, tearoff=0)
+        m.add_command(label="Update selected", command=lambda: self.sub_update(False))
+        m.add_separator()
+        for label, cmd in (("TCP ping", lambda: self.acc_test("tcp", self.sub_account_ids())),
+                           ("Test delay", lambda: self.acc_test("real", self.sub_account_ids())),
+                           ("Full test", lambda: self.acc_full_test(self.sub_account_ids()))):
+            m.add_command(label=label, command=cmd)
+        m.add_separator()
+        m.add_command(label="Edit", command=self.sub_edit)
+        m.add_command(label="Delete", command=self.sub_delete)
+        m.tk_popup(e.x_root, e.y_root)
+        return "break"
+
+    FA_UI.setdefault("Healthy", "سالم")
+    FA_UI.setdefault("Link access", "وضع")
+    FA_UI.setdefault("Direct link", "آزاد")
 
     def subs_refresh(self):
         def when(t, f):
@@ -399,14 +455,19 @@
             names = {a["id"]: a["name"] for a in self.tstore.accounts}
             rows = []
             for s in self.tstore.data["subs"]:
+                got = s.get("got_via")                       # None = از این نسخه هنوز به‌روز نشده
+                got = "" if got is None else got or fa_text("Direct link")
                 via = s["via"]
                 via = names.get(via[8:], "(missing)") if via.startswith("account:") else via
                 usage = f"{s['used'] / 1e9:.1f} / {s['total'] / 1e9:.1f}" if s["total"] else ""
                 status = "Updating..." if s["id"] in self._sub_busy else s["last_error"] or ("" if s["enabled"] else "auto off")
+                mine = [a for a in self.tstore.accounts if a["sub_id"] == s["id"]]
+                # سالم = دیلی/پینگ موفق (مثل نقشه)؛ "-" = هنوز هیچ‌کدام تست نشده
+                healthy = (sum(1 for a in mine if (a.get("delay_ms") or 0) > 0)
+                           if any(a.get("last_test") for a in mine) else "-")
                 rows.append((s["id"], (s["name"], urllib.parse.urlsplit(s["url"]).hostname or "",
-                                       sum(1 for a in self.tstore.accounts if a["sub_id"] == s["id"]), usage,
-                                       when(s["expire"], "%Y-%m-%d"), when(s["last_update"], "%m-%d %H:%M"),
-                                       s["interval_min"] or "", via, status)))
+                                       len(mine), healthy, got, when(s["last_update"], "%m-%d %H:%M"), via, usage,
+                                       when(s["expire"], "%Y-%m-%d"), s["interval_min"] or "", status)))
         if rows == self._sub_sig:
             return
         self._sub_sig = rows
@@ -443,14 +504,21 @@
         for r, (k, lab) in enumerate(labels):
             ttk.Label(frm, text=lab).grid(row=r, column=0, sticky="w", pady=3, padx=(0, 10))
             if k in ("mode", "via"):
-                ttk.Combobox(frm, textvariable=v[k], state="readonly", width=44,
-                             values=["replace", "merge"] if k == "mode" else list(vias)).grid(row=r, column=1, sticky="w", pady=3)
+                box = ttk.Combobox(frm, textvariable=v[k], state="readonly", width=44)
+                box.grid(row=r, column=1, sticky="w", pady=3)
+                if k == "mode":                                          # UI3-9
+                    self.i18n_combo(box, v[k], ("replace", "merge"))
+                else:
+                    fixed = ("direct", "default account")
+                    box.configure(values=[ui_word(n) if n in fixed else n for n in vias])
+                    self.i18n_combo(box, v[k], fixed, static=False)
             else:
                 EditEntry(frm, v[k], width=46).grid(row=r, column=1, sticky="ew", pady=3)
         ttk.Checkbutton(frm, text="Enable auto update", variable=enabled).grid(row=len(labels), column=1, sticky="w")
 
         def ok():
             out = {k: v[k].get().strip() for k in ("name", "url", "filter", "exclude", "ua", "mode")}
+            out["mode"] = ui_canon(out["mode"])
             if not out["url"].lower().startswith(("http://", "https://")):
                 messagebox.showerror("Subscription", fa_text('The address must start with http:// or https://.'), parent=dlg)
                 return
@@ -461,7 +529,7 @@
             except (ValueError, re.error):
                 messagebox.showerror("Subscription", fa_text('Invalid interval or regex.'), parent=dlg)
                 return
-            out.update(via=vias[v["via"].get()], enabled=enabled.get(), name=out["name"] or "Subscription")
+            out.update(via=vias[ui_canon(v["via"].get())], enabled=enabled.get(), name=out["name"] or "Subscription")
             new = None
             with self.tstore.lock:
                 if sub:

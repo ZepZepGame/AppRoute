@@ -25,8 +25,32 @@
             i18n_reset_vars()                  # متغیرهای برچسب/دکمه از انگلیسی اصل در زبان جدید ست می‌شوند
             self.lang_walk(self)
             self.lang_titles()
+            self.lang_combos()
         except Exception as e:
             self.log(f"lang sync: {type(e).__name__}")
+
+    def i18n_combo(self, box, var, words, static=True):
+        """UI3-9: مقدارهای ثابت words در کومبوباکس ترجمه دیده شوند؛ خواننده‌ها با ui_canon مقایسه می‌کنند.
+        static=False: فهرست پویاست و سازنده‌اش values را خودش پر می‌کند."""
+        def show(*_):
+            cur = var.get()
+            eng = ui_canon(cur)
+            if eng in words and cur != ui_word(eng):
+                var.set(ui_word(eng))
+        var.trace_add("write", show)
+        self.__dict__.setdefault("_i18n_combos", []).append((box, words if static else None, show))
+        if static:
+            box.configure(values=[ui_word(w) for w in words])
+        show()
+
+    def lang_combos(self):
+        for box, words, show in self.__dict__.get("_i18n_combos", []):
+            try:
+                if words:
+                    box.configure(values=[ui_word(w) for w in words])
+                show()
+            except tk.TclError:
+                pass
 
     def lang_on_map(self, e):
         """دیالوگ تازه‌ساخته‌شده: بعد از کامل شدن ساخت ویجت‌هایش ترجمه شود."""

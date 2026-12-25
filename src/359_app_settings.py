@@ -23,8 +23,8 @@
         self.o_ui_adv = tk.BooleanVar(value=self.settings.get("ui_mode") != "simple")
 
     def settings_box(self, parent, title):
-        lf = ttk.LabelFrame(parent, text=title, padding=8)
-        lf.pack(fill="x", pady=(0, 10))
+        lf = ttk.LabelFrame(parent, text=title, padding=10)
+        lf.pack(fill="x", pady=(0, 8))
         self.settings_reg(getattr(self, "_set_cur_key", ""), title, lf)                 # Y8: برای جستجو/هایلایت
         return lf
 
@@ -48,7 +48,7 @@
             pass
         vsb.pack(side="right", fill="y")
         canvas.pack(side="left", fill="both", expand=True)
-        inner = ttk.Frame(canvas, padding=10)
+        inner = ttk.Frame(canvas, padding=12)
         win = canvas.create_window((0, 0), window=inner, anchor="nw")
         inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
         canvas.bind("<Configure>", lambda e: canvas.itemconfigure(win, width=e.width))
@@ -85,7 +85,7 @@
         self._set_boxes, self._set_canvases = [], {}
         self.settings_search_build(win)                                                  # Y8: کادر جستجو بالای تب‌ها
         nb = self._set_nb = ttk.Notebook(win)
-        nb.pack(fill="both", expand=True, padx=8, pady=(8, 4))
+        nb.pack(fill="both", expand=True, padx=12, pady=(8, 4))
         builders = {"general": self.settings_tab_general, "tunnel": self.settings_tab_tunnel,
                     "ai": self.settings_tab_ai, "backup": self.settings_tab_backup}
         for key, title in self.settings_tabs():                        # Y3: در Simple فقط General و Backup & Updates
@@ -98,8 +98,9 @@
             except Exception as e:
                 self.log(f"settings tab {key}: {type(e).__name__}: {e}")
                 ttk.Label(page, text=f"Error: {e}").pack(padx=10, pady=10)
+        self.settings_switches(win)                                  # UI3-6
         bar = ttk.Frame(win)
-        bar.pack(fill="x", padx=8, pady=(0, 8))
+        bar.pack(fill="x", padx=12, pady=(4, 12))
         ttk.Button(bar, text="Close", command=self.settings_close).pack(side="right")
         ttk.Button(bar, text="Reset tab to default...", command=self.settings_reset_tab).pack(side="right", padx=(0, 8))      # Y8
         ttk.Label(bar, style="Dim.TLabel", text=fa_text('Changes apply immediately.')).pack(side="left")
@@ -112,6 +113,19 @@
         win.minsize(600, 380)
         self.settings_select(tab or getattr(self, "_set_last", None) or "general")
         win.focus_force()
+
+    def settings_switches(self, root):
+        """UI3-6: تیک‌های روشن/خاموش Settings به شکل سوییچ (استایل در 157a)."""
+        style = "RSwitch.TCheckbutton" if get_lang() == "fa" else "Switch.TCheckbutton"
+        stack = [root]
+        while stack:
+            w = stack.pop()
+            try:
+                stack.extend(w.winfo_children())
+                if w.winfo_class() == "TCheckbutton":
+                    w.configure(style=style)
+            except tk.TclError:
+                pass
 
     def settings_select(self, tab):
         try:
@@ -171,6 +185,10 @@
         ttk.Checkbutton(lf, text="Minimize button opens Mini", variable=mm,
                         command=lambda: (self.settings.__setitem__("mini_on_minimize", bool(mm.get())), self.save_soon())
                         ).pack(anchor="w")
+        ac = tk.BooleanVar(value=bool(self.settings.get("auto_connect", False)))       # AC1
+        ttk.Checkbutton(lf, text="Connect automatically when the program opens", variable=ac,
+                        command=lambda: (self.settings.__setitem__("auto_connect", bool(ac.get())), self.save_soon())
+                        ).pack(anchor="w")
         for key, label in (("notify_cooldown", "Notify: cooldown finished"),
                            ("notify_exit", "Notify: program closed by itself"), ("notify_tunnel", "Notify: tunnel down"),
                            ("notify_info", "Show info messages (merged)")):
@@ -178,6 +196,8 @@
             ttk.Checkbutton(lf, text=label, variable=var,
                             command=lambda k=key, v=var: (self.settings.__setitem__(k, bool(v.get())), self.save_soon())
                             ).pack(anchor="w")
+
+        self.mapfx_settings(f)                                                          # MP15 (379)
 
         lf = self.settings_box(f, "When adding a program")
         for key, label in (("ask_tunnel_add", "Ask whether to use the tunnel"), ("ask_cooldown_add", "Ask whether to have a cooldown")):

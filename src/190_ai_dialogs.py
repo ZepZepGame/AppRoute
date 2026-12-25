@@ -247,6 +247,7 @@ class AIHistoryWindow(tk.Toplevel):
         self.view.tag_configure("code", font=("Consolas", 10), background="#edf2f7")
         self.view.tag_configure("ask", foreground="#2b6cb0")
         self.view.tag_configure("meta", foreground="#718096")
+        rtl_bind(self.view, self.show)
 
         bar = ttk.Frame(self, padding=(10, 0, 10, 10))
         bar.pack(fill="x")
@@ -303,7 +304,10 @@ class AIHistoryWindow(tk.Toplevel):
             for t in e.get("turns") or []:
                 text = str(t.get("text") or "")
                 if t.get("role") == "user":
-                    v.insert("end", text + "\n", ("ask", "rtl") if is_rtl(text) else ("ask",))
+                    rtl_insert(v, text, ("ask",))
+                elif has_rtl(text):
+                    rtl_insert(v, text)
+                    v.insert("end", "\n")
                 else:
                     for part, tags in md_segments(text):
                         v.insert("end", part, tags)
@@ -370,12 +374,15 @@ class WrapBar(ttk.Frame):
         self._groups = []          # [(frame, separator)]  -- همه‌ی گروه‌ها، ترتیب ثابت
         self._hidden = set()       # N15: گروه‌هایی که الان مخفی‌اند (ترتیب بقیه دست‌نخورده می‌ماند)
         self._width = -1
+        self.fill_gaps = False     # True = هر گروه در اولین ردیفی که جا دارد بنشیند (جای خالی پر شود)
+        self._layout_sig = self._layout_job = None
         self.bind("<Configure>", self._on_configure)
 
     def add_group(self):
         fr = ttk.Frame(self)
         sep = ttk.Separator(fr, orient="vertical")
         self._groups.append((fr, sep))
+        fr.bind("<Configure>", self._later, add="+")     # اندازه‌ی گروه عوض شد (مثلا متن پیشرفت)
         return fr
 
     def set_group_visible(self, fr, visible):
@@ -391,29 +398,49 @@ class WrapBar(ttk.Frame):
             self._width = e.width
             self.after_idle(self.relayout)
 
+    def _later(self, _e=None):
+        if not self._layout_job:
+            self._layout_job = self.after_idle(self.relayout)
+
     def relayout(self):
+        """چیدمان روان با place: پهنای یک ردیف روی ردیف‌های دیگر اثر ندارد (ستون مشترک نداریم)."""
+        self._layout_job = None
         width = self.winfo_width()
         if width <= 1 or not self._groups:
             return
-        for fr, sep in self._groups:
-            sep.pack_forget()
-            fr.grid_forget()
-        x = row = col = 0
+        rows = []                          # [[پهنای پرشده, [(fr, sep, x, جداکننده؟, ارتفاع)]]]
+        widest = 1
         for fr, sep in self._groups:
             if fr in self._hidden:        # N15: گروه مخفی کلا رد می‌شود (جایش را بقیه می‌گیرند)
                 continue
-            need = fr.winfo_reqwidth() + (self.SEP_W if col else 0)
-            if col and x + need > width:
-                row, col, x = row + 1, 0, 0
-                need = fr.winfo_reqwidth()
-            if col:
-                kids = fr.pack_slaves()
-                if kids:
-                    sep.pack(side="left", fill="y", padx=8, before=kids[0])
-                else:
-                    sep.pack(side="left", fill="y", padx=8)
-            fr.grid(row=row, column=col, sticky="w", pady=2)
-            x += need
-            col += 1
+            own = fr.winfo_reqwidth() - (self.SEP_W if sep.winfo_manager() else 0)
+            widest = max(widest, own)
+            pool = rows if self.fill_gaps else rows[-1:]
+            row = next((r for r in pool if r[0] + self.SEP_W + own <= width), None)
+            if row is None:
+                row = [0, []]
+                rows.append(row)
+            lead = bool(row[1])
+            row[1].append((fr, sep, row[0], lead, fr.winfo_reqheight()))
+            row[0] += own + (self.SEP_W if lead else 0)
+        sig = (tuple((str(f), x, lead, h, n) for n, r in enumerate(rows) for f, _s, x, lead, h in r[1]), widest)
+        if sig == self._layout_sig:
+            return
+        self._layout_sig = sig
+        for fr, _sep in self._groups:
+            if fr in self._hidden:
+                fr.place_forget()
+        y = 0
+        for _used, members in rows:
+            height = max(m[4] for m in members)
+            for fr, sep, x, lead, h in members:
+                if lead and not sep.winfo_manager():
+                    kids = fr.pack_slaves()
+                    sep.pack(side="left", fill="y", padx=8, **({"before": kids[0]} if kids else {}))
+                elif not lead and sep.winfo_manager():
+                    sep.pack_forget()
+                fr.place(x=x, y=y + 2 + (height - h) // 2)
+            y += height + 4
+        self.configure(width=widest, height=max(y, 1))
 
 

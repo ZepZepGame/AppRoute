@@ -11,6 +11,11 @@
                              command=lambda: self.set_icon_time(self.v_icon_time.get()))
         menu.add_checkbutton(label="Show country flag on tunneled icons", variable=self.v_icon_flag,
                              command=lambda: self.set_icon_flag(self.v_icon_flag.get()))
+        if not hasattr(self, "v_group"):                                   # NW2
+            self.v_group = tk.BooleanVar(value=bool(self.settings.get("group_apps")))
+        menu.add_separator()
+        menu.add_checkbutton(label="Group the same program in one row", variable=self.v_group,
+                             command=lambda: self.set_grouping(self.v_group.get()))
 
     def icon_px(self):
         table = self.settings.get("view_mode") == "icontable"
@@ -203,6 +208,12 @@
             self.drop_ok = True
         except Exception:
             self.drop_ok = False
+        if IS_WIN:      # WR1: تغییر اندازه با کادر خط‌چین
+            try:
+                self.resize_hook = ResizeHook(self)
+                self.resize_hook.hook()
+            except Exception:
+                self.resize_hook = None
 
     def apply_options(self):
         self.settings["topmost"] = bool(self.o_top.get())
@@ -555,6 +566,16 @@
         cb_tun.grid(row=r, column=1, sticky="w", pady=4)
         self.help_attach(cb_tun, "col:tunnel")                                                    # Y10
         r += 1
+        quick_picked, quick_changes, quick_row = {}, {}, None          # قانون‌های آماده (374): با OK اعمال می‌شوند
+        if self.ui_advanced():
+            quick_row = ttk.Menubutton(frm, text="Ready rules for this program")
+
+            def quick_pick(title, preset, on):
+                quick_picked[title] = on
+                quick_changes[title] = (preset, on)
+            quick_row["menu"] = self.quick_menu(quick_row, lambda: [it] if it else [], quick_pick, quick_picked)
+            quick_row.grid(row=r, column=1, sticky="w", pady=4)
+            r += 1
         adv_ui = self.ui_advanced()                           # Y3: در Simple این سه مورد نمایش داده نمی‌شوند (مقدار ذخیره‌شده دست‌خورده می‌ماند)
         if adv_ui:
             cb_strict = ttk.Checkbutton(frm, variable=v_strict, text=fa_text('Tunnel only: never allow direct internet'))
@@ -573,6 +594,9 @@
         EditEntry(frm, v_extra).grid(row=r, column=1, sticky="ew", pady=4)
         r += 1
         hint(fa_text('Built-in tunnel only: IP / CIDR / domain / :port to connect directly, separated by commas.'))
+        v_nocd = tk.BooleanVar(value=bool(it and it.get("no_cooldown")))           # CD1
+        ttk.Checkbutton(frm, variable=v_nocd, text="No cooldown").grid(row=r, column=1, columnspan=2, sticky="w", pady=2)
+        r += 1
         for key, lbl, w in [("cdh", "Cooldown length (h)", 16), ("run", "Running for", 16),
                             ("cd", "Cooldown left", 16)]:
             ttk.Label(frm, text=lbl).grid(row=r, column=0, sticky="w", padx=(0, 8), pady=4)
@@ -649,8 +673,15 @@
                 self.set_run(item, secs) if has else self.clear_run(item)
             if "cd" in timers:
                 self.set_cooldown(item, timers["cd"][1])
+            if v_nocd.get():                                    # CD1: تیک بر مدت کول‌داون مقدم است
+                item["no_cooldown"] = True
+                item["cooldown_until"] = 0
+            else:
+                item.pop("no_cooldown", None)
             dlg.destroy()
             self.save()
+            if quick_changes:
+                self.quick_set([item], list(quick_changes.values()))
             if new:
                 self.refresh_tree(select=item["id"])
             else:
@@ -664,7 +695,7 @@
         ttk.Button(bf, text="OK", command=ok).pack(side="right")
 
         # U5: فقط نام/مقصد/پوشه/تونل دیده می‌شود؛ بقیه در بخش بازشونده (پیش‌فرض بسته)
-        basic = {int(w.grid_info()["row"]) for w in (ents["name"], ents["target"], ents["start_in"], cb_tun)}
+        basic = {int(w.grid_info()["row"]) for w in (ents["name"], ents["target"], ents["start_in"], cb_tun, quick_row) if w}
         extra = [w for w in frm.grid_slaves() if int(w.grid_info()["row"]) not in basic]
         for w in extra:
             w.grid_remove()

@@ -6,6 +6,7 @@
 !/src/
 !/build.bat
 !/build_exe.bat
+!/requirements.txt
 !/shortcut_manager.spec
 !/app.ico
 

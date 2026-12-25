@@ -181,6 +181,7 @@ class TrafficCounter:
         self.pending = {}       # (day, app, out, scope) -> [up, down] هنوز روی دیسک نرفته
         self.names = {}         # app -> نام نمایشی (برای ذخیره)
         self.session = {}       # app -> آمار این نشست (برای UI)
+        self.dest = {}          # (app, IP یا دامنه‌ی مقصد) -> [up, down] ترافیک مستقیم (پرچم مقصد روی نقشه؛ فقط حافظه)
         self._t = None
 
     @staticmethod
@@ -237,6 +238,13 @@ class TrafficCounter:
                         bo = s["by_out"].setdefault(out, [0, 0])
                         bo[0] += du
                         bo[1] += dd
+                        host = meta.get("destinationIP") or meta.get("host")
+                        if out == "direct" and host:
+                            if len(self.dest) > 4000:
+                                self.dest.clear()
+                            d = self.dest.setdefault((app, str(host)), [0, 0])
+                            d[0] += du
+                            d[1] += dd
                         t = delta_net.setdefault(app, [0, 0])
                         t[0] += du
                         t[1] += dd
@@ -263,6 +271,10 @@ class TrafficCounter:
                 p[1] += d
             for k, v in names.items():
                 self.names.setdefault(k, v)
+
+    def dest_snapshot(self):
+        with self.lock:
+            return {k: (v[0], v[1]) for k, v in self.dest.items()}
 
     def snapshot(self):
         with self.lock:

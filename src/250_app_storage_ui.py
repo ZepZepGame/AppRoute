@@ -21,6 +21,7 @@
         if isinstance(st, dict):
             self._legacy_pf = {k: st[k] for k in ("pf_udp", "pf_bypass_lan") if isinstance(st.get(k), bool)}
             self.settings.update({k: v for k, v in st.items() if k in DEFAULT_SETTINGS})
+        self.settings["group_apps"] = bool(isinstance(st, dict) and st.get("group_apps"))      # NW2: پیش‌فرض خاموش
         self._fresh = data is None        # Y1/Y3: نصب تازه (فایل داده نبود)؛ نصب قدیمی هیچ رفتاری را ناگهان عوض نمی‌کند (R5)
         if not (isinstance(st, dict) and "default_is_account" in st):
             self.settings["default_is_account"] = bool(self._fresh)
@@ -180,6 +181,9 @@
         mt.add_command(label="Restart as administrator", command=self.restart_admin)
         if adv:
             mt.add_command(label="Remove all old proxy firewall rules", command=self.fw_remove_all)
+        na = tk.Menu(mb, tearoff=0)                                                      # 375
+        self.yt_menu_fill(na)
+        mb.add_cascade(label="No-account access", menu=na)
         mh = tk.Menu(mb, tearoff=0)
         mh.add_command(label="Usage...", command=self.show_help)
         mh.add_command(label="What's new...", command=self.show_changes)                # 11.9
@@ -202,6 +206,10 @@
         self.build_tunnel_tab(self.tab_frames["tunnel"])
         self.build_ai_tab(self.tab_frames["ai"])
         self.build_traffic_tab(self.tab_frames["traffic"])
+        self.theme_level_tags()                                 # UI3-1: بعد از ساخته شدن جدول‌ها
+        self.button_icons()                                     # UI3-4: آیکون کلیدها
+        self.drag_sel = DragSelect(self)                        # DS: کادر انتخاب با درگ (همه‌ی جدول‌ها)
+        self.tree._row_drag = True                              # درگ روی ردیف = همان جابه‌جایی قبلی
         self.build_mini_button()                                # U22: دکمه‌ی Mini بالا‌راست ردیف تب‌ها
         keys = [k for k, _ in self.TABS]
         self.ui_tabs_apply()                                    # Y3: در Simple فقط تب Programs دیده می‌شود
@@ -237,12 +245,19 @@
                     right = x
                     break
             cw = self.conn_lbl.winfo_reqwidth() + 6
+            net, cv = 0, getattr(self, "top_cv", None)            # نمودار + گیج سرعت: چسبیده به گوشه‌ی راست
+            if cv is not None:
+                if w - right - 6 >= cw + self.TOPNET_W + 6:
+                    net = self.TOPNET_W + 6
+                    cv.place(relx=1.0, x=-4 - cw, y=1, anchor="ne")     # نشانگر اتصال گوشه‌ی راست، گیج سمت چپش
+                else:
+                    cv.place_forget()
             if w - right - 6 >= cw:
                 self.conn_lbl.place(relx=1.0, x=-4, y=0, anchor="ne")
             else:
                 self.conn_lbl.place_forget()
             if getattr(self, "status_lbl", None) is not None:      # MN7
-                self.status_place(w - right - cw - 16, cw + 4)
+                self.status_place(w - right - cw - net - 16, cw + net + 4)
         except tk.TclError:
             pass
 
@@ -271,41 +286,50 @@
         if self.settings.get("tab") != tab:
             self.settings["tab"] = tab
             self.save_soon()
+            self.tab_sweep(tab)                                 # UI3-7
 
     # V3: ترتیب پیش‌فرض: Name | Loc | Protocol | Speed | Delay | Ping | بقیه؛ عرض Name کوچک‌تر
-    ACC_COLS = (("star", "★", 30), ("name", "Name", 100), ("loc", "Loc", 45), ("protocol", "Protocol", 85), ("speed", "Speed Mbps", 85),
+    ACC_COLS = (("star", "★", 30), ("name", "Name", 100), ("loc", "Loc", 45), ("status", "Status", 80), ("protocol", "Protocol", 85), ("speed", "Speed", 85),
                 ("delay", "Delay", 70), ("ping", "Ping", 60), ("health", "Health", 95), ("apps", "Programs", 150), ("address", "Address", 180),
                 ("port", "Port", 60), ("network", "Network", 75), ("tls", "TLS", 65), ("group", "Group/Sub", 120),
-                ("speed_up", "Upload", 70), ("country", "Country/IP", 130), ("isp", "ISP", 150), ("dns", "Exit DNS", 180), ("status", "Status", 80))
+                ("speed_up", "Upload", 70), ("country", "Country/IP", 130), ("isp", "ISP", 150), ("dns", "Exit DNS", 180))
 
     def build_tunnel_tab(self, parent):
-        top = WrapBar(parent)                                   # 7.1: وضعیت هسته
-        top.pack(fill="x", padx=8, pady=(8, 4))
-        g_state, g_btns, g_speed = top.add_group(), top.add_group(), top.add_group()
-        self.core_lbl = ttk.Label(g_state, text="Core: ...")
+        parent.configure(style="Page.TFrame")                  # UI2-2: نوار دکمه‌ها و جدول+وضعیت در قاب جدا
+        head = ttk.Frame(parent, style="Panel.TFrame", padding=6)
+        head.pack(fill="x", padx=8, pady=(8, 4))
+        top = WrapBar(head)                                     # 7.1: وضعیت هسته
+        top.pack(fill="x")
+        top.fill_gaps = True
+        g_state, g_btns = top.add_group(), top.add_group()
+        g_all, g_sp = top.add_group(), top.add_group()          # گروه‌های کوچک: هر کدام جدا به ردیف بعد می‌رود و جای خالی نمی‌ماند
+        self.core_pick_build(g_state)                           # کومبوی انتخاب هسته + وضعیت
+        self.core_lbl = ttk.Label(g_state, text="...")
         self.core_lbl.pack(side="left")
         self.core_btns = {k: ttk.Button(g_btns, text=k, command=lambda kk=k: self.core_action(kk))
                           for k in ("Start", "Stop", "Restart")}
         for b in self.core_btns.values():
             b.pack(side="left", padx=2)
-        self.tun_all_btn = ttk.Button(g_btns, text="", command=self.tunnel_all_toggle)      # P5
+        self.tun_all_btn = ttk.Button(g_all, text="", command=self.tunnel_all_toggle)      # P5
         self.tun_all_btn.pack(side="left", padx=2)
         self.help_attach(self.tun_all_btn, "set:tunnel_all")                                  # Y10
         self.tunnel_all_button_sync()
-        ttk.Label(g_btns, text="System proxy:").pack(side="left", padx=(8, 2))                 # P6
+        ttk.Label(g_sp, text="System proxy:").pack(side="left", padx=(0, 2))                 # P6
         self.v_sysproxy = tk.StringVar(value=self.sysproxy_label())
-        sp_box = ttk.Combobox(g_btns, textvariable=self.v_sysproxy, state="readonly", width=12, values=SYSPROXY_LABELS)
+        sp_box = ttk.Combobox(g_sp, textvariable=self.v_sysproxy, state="readonly", width=12, values=SYSPROXY_LABELS)
         sp_box.pack(side="left", padx=2)
+        self.i18n_combo(sp_box, self.v_sysproxy, SYSPROXY_LABELS)                             # UI3-9
         self.help_attach(sp_box, "set:sysproxy")                                              # Y10
         sp_box.bind("<<ComboboxSelected>>", lambda e: self.sysproxy_selected())
-        self.speed_lbl = ttk.Label(g_speed, text="", width=26)
-        self.speed_lbl.pack(side="left")
-        self.tdash_build(parent)
-        self.proxy_addr_build(parent)                           # W1: آدرس/پورت پروکسی محلی                                # 10.7: داشبورد Protected/delay/نمودار/گیج
-        self.tun_status = MsgLabel(parent, anchor="w")
-        self.tun_status.pack(side="bottom", fill="x", padx=8, pady=(0, 4))
-        self.tun_nb = ttk.Notebook(parent)
-        self.tun_nb.pack(fill="both", expand=True, padx=8, pady=4)
+        self.sys_rules_build(g_sp)                                                          # قانون‌های تونل کل سیستم
+        self.tdash_build(head)
+        self.proxy_addr_build(head)                             # W1: آدرس/پورت پروکسی محلی                                # 10.7: داشبورد Protected/delay/نمودار/گیج
+        body = ttk.Frame(parent, style="Panel.TFrame", padding=6)
+        body.pack(fill="both", expand=True, padx=8, pady=(4, 8))
+        self.tun_status = MsgLabel(body, anchor="w")
+        self.tun_status.pack(side="bottom", fill="x")
+        self.tun_nb = ttk.Notebook(body)
+        self.tun_nb.pack(fill="both", expand=True)
         pages = []
         for title in ("Accounts", "Subscriptions", "Connections/Log", "Map"):
             pages.append(ttk.Frame(self.tun_nb))
@@ -333,21 +357,7 @@
     ACC_HEALTH_ALL = "Health: all"
 
     def build_accounts_page(self, page):                        # 7.2: جدول اکانت‌ها
-        bar = ttk.Frame(page)
-        bar.pack(fill="x", pady=4)
-        ttk.Label(bar, text="Search:").pack(side="left")
-        self.acc_q = tk.StringVar()
-        ttk.Entry(bar, textvariable=self.acc_q, width=24).pack(side="left", padx=4)
-        self.acc_group = tk.StringVar(value="All")
-        self.acc_group_box = ttk.Combobox(bar, textvariable=self.acc_group, state="readonly", width=18)
-        self.acc_group_box.pack(side="left", padx=4)
-        self.acc_health = tk.StringVar(value=self.ACC_HEALTH_ALL)                 # Y16: فیلتر سلامت (نمادهای همان ستون Health)
-        hb = ttk.Combobox(bar, textvariable=self.acc_health, state="readonly", width=10,
-                          values=(self.ACC_HEALTH_ALL, "\u2714", "\u26a0", "\u2716", "\u25cb"))
-        hb.pack(side="left", padx=4)
-        hb.bind("<<ComboboxSelected>>", lambda e: self.acc_refresh())
-        self.help_attach(hb, "col:health")
-        self.build_acc_toolbar(page, bar)
+        self.build_acc_toolbar(page)                                # جستجو هم داخل همین نوار است (acc_search_build)
         box = ttk.Frame(page)
         box.pack(fill="both", expand=True)
         ids = [c[0] for c in self.ACC_COLS]
@@ -380,10 +390,29 @@
             if isinstance(widths.get(cid), int) and not (cid == "name" and widths[cid] == 200):      # V3: عرض قدیمی پیش‌فرض Name (200) = دست‌نخورده؛ پیش‌فرض جدید اعمال می‌شود
                 tv.column(cid, width=max(30, min(2000, widths[cid])))
         tv.bind("<ButtonRelease-1>", lambda e: self.acc_store_widths())
+        tv.bind("<ButtonPress-1>", self.acc_drag_press)                   # انتخاب گروهی و جابه‌جایی با ماوس
+        tv.bind("<B1-Motion>", self.acc_drag_motion)
+        tv.bind("<ButtonRelease-1>", self.acc_drag_release, add="+")
         tv.bind("<ButtonRelease-1>", self.health_click, add="+")          # Y16: کلیک روی سلول Health = دلیل
         self.acc_apply_columns()
         self.acc_q.trace_add("write", lambda *a: self.acc_refresh())
         self.acc_group_box.bind("<<ComboboxSelected>>", lambda e: self.acc_refresh())
+
+    def acc_search_build(self, bar):
+        ttk.Label(bar, text="Search:").pack(side="left")
+        self.acc_q = tk.StringVar()
+        ttk.Entry(bar, textvariable=self.acc_q, width=18).pack(side="left", padx=4)
+        self.acc_group = tk.StringVar(value="All")
+        self.acc_group_box = ttk.Combobox(bar, textvariable=self.acc_group, state="readonly", width=12)
+        self.acc_group_box.pack(side="left", padx=2)
+        self.acc_health = tk.StringVar(value=self.ACC_HEALTH_ALL)                 # Y16: فیلتر سلامت (نمادهای همان ستون Health)
+        hb = ttk.Combobox(bar, textvariable=self.acc_health, state="readonly", width=10,
+                          values=(self.ACC_HEALTH_ALL, "\u2714", "\u26a0", "\u2716", "\u25cb"))
+        hb.pack(side="left", padx=2)
+        self.i18n_combo(hb, self.acc_health, (self.ACC_HEALTH_ALL, "\u2714", "\u26a0", "\u2716", "\u25cb"))      # UI3-9
+        self.i18n_combo(self.acc_group_box, self.acc_group, ("All",), static=False)
+        hb.bind("<<ComboboxSelected>>", lambda e: self.acc_refresh())
+        self.help_attach(hb, "col:health")
 
     def acc_ctrl_key(self, e):
         """روی ویندوز keycode = کلید فیزیکی، پس با چیدمان فارسی هم کار می‌کنه."""
@@ -518,6 +547,8 @@
                "status": (st if st.startswith("OK") else fa_text(st)) + used}      # V4: «OK» نشانه‌ی سلامت می‌ماند (در FA_UI «OK» = دکمه‌ی تأیید)
         return row, tag
 
+    _acc_shown = {}
+
     def acc_refresh(self):
         self._health_why = {}                                       # Y16: سلامت اکانت‌ها (IP واقعی را یک‌بار در شروع می‌گیرد)
         self._health_real = self.health_real()
@@ -527,12 +558,12 @@
             default = self.tstore.data.get("default_account")
             rows = [(a["id"], *self.acc_row(a, subs, default)) for a in self.tstore.accounts]
         total = len(rows)
-        groups = ["All"] + sorted({r["group"] for _i, r, _t in rows if r["group"]})
+        groups = [ui_word("All")] + sorted({r["group"] for _i, r, _t in rows if r["group"]})
         self.acc_group_box["values"] = groups
         if self.acc_group.get() not in groups:
-            self.acc_group.set("All")
-        q, g = self.acc_q.get().strip().lower(), self.acc_group.get()
-        hs = self.acc_health.get() if hasattr(self, "acc_health") else self.ACC_HEALTH_ALL
+            self.acc_group.set(ui_word("All"))
+        q, g = self.acc_q.get().strip().lower(), ui_canon(self.acc_group.get())
+        hs = ui_canon(self.acc_health.get()) if hasattr(self, "acc_health") else self.ACC_HEALTH_ALL
         hs = None if hs == self.ACC_HEALTH_ALL else hs                 # Y16: فیلتر سلامت
         rows = [x for x in rows if (g == "All" or x[1]["group"] == g)
                 and (hs is None or str(x[1].get("health") or "").lstrip()[:1] == hs)
@@ -544,11 +575,21 @@
                       reverse=rev)
             rows = full + [x for x in rows if x[1].get(col) in ("", None, "--")]      # خالی‌ها (و «--» نامعلوم) همیشه آخر      # خالی‌ها همیشه آخر
         tv = self.acc_tree
-        sel = set(tv.selection())
-        tv.delete(*tv.get_children())
-        for iid, r, tag in rows:
-            tv.insert("", "end", iid=iid, values=[r[c[0]] for c in self.ACC_COLS], tags=(tag,) if tag else ())
-        tv.selection_set([i for i, _r, _t in rows if i in sel])
+        order = tuple(i for i, _r, _t in rows)
+        cells = {i: ([r[c[0]] for c in self.ACC_COLS], (tag,) if tag else ()) for i, r, tag in rows}
+        shown = self._acc_shown
+        if shown.get("") == get_lang() and tv.get_children() == order:        # همان ردیف‌ها: فقط تغییرکرده‌ها (با هزاران اکانت سریع)
+            for iid in order:
+                if shown.get(iid) != cells[iid]:
+                    tv.item(iid, values=cells[iid][0], tags=cells[iid][1])
+        else:
+            sel = set(tv.selection())
+            tv.delete(*tv.get_children())
+            for iid in order:
+                tv.insert("", "end", iid=iid, values=cells[iid][0], tags=cells[iid][1])
+            tv.selection_set([i for i in order if i in sel])
+        cells[""] = get_lang()
+        self._acc_shown = cells
         self.acc_hint_update(total, len(rows))              # Y9
         if not self._test_busy:                          # وسط تست، متن پیشرفت نباید بازنویسی بشه
             self.tun_status.config(text=f"{len(rows)} / {total} accounts")

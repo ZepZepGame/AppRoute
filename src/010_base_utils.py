@@ -178,7 +178,7 @@ def set_dpi_awareness():
 DPI_AWARE = set_dpi_awareness()
 NO_WINDOW = 0x08000000 if IS_WIN else 0
 
-APP_VERSION = "2.2"
+APP_VERSION = "2.3"
 APP_DIR = app_dir()
 SM_DIR = os.path.join(DATA_ROOT, "sm_data")      # داده‌های زمان اجرا: tunnel.json / ai.json / core / cfg / logs
 
@@ -247,7 +247,8 @@ def atomic_write_json(path, data, backup=True):
         except OSError:
             pass
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
+        big = isinstance(data, dict) and (len(data.get("accounts") or ()) > 500 or "__dpapi__" in data)
+        f.write(json.dumps(data, ensure_ascii=False, indent=None if big else 2))     # فایل بزرگ: فشرده و سریع
     os.replace(tmp, path)
 
 

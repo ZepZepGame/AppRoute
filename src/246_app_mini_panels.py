@@ -6,12 +6,10 @@
         bar, th = self.mini, self.mini.theme
         vertical = bar.edge in ("left", "right")
         extra = {"width": width} if (width and not vertical) else {}      # X1: عرض ثابت تا عوض شدن متن (ON/OFF، Stop/Full) چیزی را جابه‌جا نکند
-        b = tk.Label(parent, text=text, bg=th["bg"], fg=fg or th["fg"], padx=8, pady=6 if vertical else 0,
-                     cursor="hand2", font=(ui_font_family(), 9), **extra)
-        b.bind("<Button-1>", lambda e: cmd(e))
-        b.bind("<Enter>", lambda e: b.configure(bg=th["hover"]))
-        b.bind("<Leave>", lambda e: b.configure(bg=th["bg"]))
-        b.pack(side="top" if vertical else "left", fill="x" if vertical else "y")
+        b = RoundLabel(parent, th["bg"], fg or th["fg"], th["hover"], th["line"], th["accent"], text=text,
+                       padx=8, pady=6 if vertical else 1, cursor="hand2", font=(ui_font_family(), 9), **extra)
+        b.bind("<Button-1>", lambda e: cmd(e), add="+")
+        b.pack(side="top" if vertical else "left", fill="x" if vertical else "y", padx=1, pady=1)
         return b
 
     def mini_toast(self, msg, sec=4, level="notice", key=None, many=None):
@@ -297,7 +295,7 @@
         """Q4: System proxy (P6) Off / System proxy / PAC."""
         m = tk.Menu(self.mini, tearoff=0)
         for label in SYSPROXY_LABELS:
-            m.add_radiobutton(label=label, value=label, variable=self.v_sysproxy,
+            m.add_radiobutton(label=label, value=ui_word(label), variable=self.v_sysproxy,
                               command=self.mini_sysproxy_set)
         self.mini_popup(m, e)
 
@@ -382,14 +380,34 @@
         همه همان متدهای تب AI اصلی‌اند (منطق تکراری نیست)."""
         bar, th = self.mini, self.mini.theme
         vertical = bar.edge in ("left", "right")
-        side = "top" if vertical else "left"
-        fill = "x" if vertical else "y"
+        if not vertical:                                  # NM2: نوار افقی = چت؛ بقیه‌ی کارها در یک منو
+            self._mini_priv_btn = None
+            more = self.mini_button(parent, "\u22ef", self.mini_ai_menu)
+            more.pack_configure(side="right", padx=(2, 6))
+            self.mini_chat_build(parent)
+            return
         ctl = tk.Frame(parent, bg=th["bg"])
-        ctl.pack(side=side, fill=fill)
+        ctl.pack(side="top", fill="x")
         self.mini_button(ctl, "Panel", lambda e: self.ai_open_panel(None, ""))
-        self.mini_button(ctl, "Shot" if vertical else "Region", lambda e: self.ai_pick_region(None))
-        self.mini_button(ctl, "Hist" if vertical else "History", self.mini_ai_history)
+        self.mini_button(ctl, "Shot", lambda e: self.ai_pick_region(None))
+        self.mini_button(ctl, "Hist", self.mini_ai_history)
         self._mini_priv_btn = self.mini_button(ctl, self.mini_private_text(), self.mini_private_toggle)
+
+    FA_UI.setdefault("Private", "خصوصی")
+    FA_UI.setdefault("New chat", "گفتگوی تازه")
+    FA_UI.setdefault("Copy answer", "کپی جواب")
+
+    def mini_ai_menu(self, e):
+        m = tk.Menu(self.mini, tearoff=0)
+        busy = bool(getattr(self, "_mchat", {}).get("busy"))
+        m.add_command(label="New chat", command=self.mini_chat_new, state="disabled" if busy else "normal")
+        m.add_command(label="Copy answer", command=self.mini_chat_copy)
+        m.add_separator()
+        m.add_command(label="Panel", command=lambda: self.ai_open_panel(None, ""))
+        m.add_command(label="Region", command=lambda: self.ai_pick_region(None))
+        m.add_command(label="History", command=self.mini_ai_history)
+        m.add_checkbutton(label="Private", variable=self.o_aipriv, command=self.ai_private_toggle)
+        self.mini_popup(m, e)
 
     def mini_ai_history(self, e=None):
         self.mini_guard()                    # پنجره‌ی تاریخچه پنجره‌ی کامل لازم داره

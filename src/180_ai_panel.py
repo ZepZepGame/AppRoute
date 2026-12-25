@@ -382,9 +382,11 @@ class AIPanel(tk.Toplevel):
         self.title_lbl.pack(side="left", fill="x", expand=True)
 
         def button(label, cmd):
-            b = tk.Button(bar, text=label, command=cmd, relief="flat", background=pc["head_b"], foreground=pc["head_fg"],
-                          activebackground=pc["head_hover"], activeforeground=pc["head_fg"], bd=0, padx=6)
-            b.pack(side="right")
+            b = RoundLabel(bar, pc["head_b"], pc["head_fg"], pc["head_hover"], pc["head_hover"], pc["head_fg"], text=label,
+                           padx=7, pady=1, cursor="hand2")
+            b.bind("<ButtonRelease-1>",
+                   lambda e: cmd() if 0 <= e.x < e.widget.winfo_width() and 0 <= e.y < e.widget.winfo_height() else None, add="+")
+            b.pack(side="right", padx=1, pady=2)
             return b
         button("✕", self.close)
         self.pin_btn = button("Pin", self.toggle_pin)
@@ -454,6 +456,7 @@ class AIPanel(tk.Toplevel):
         v.tag_configure("li", lmargin1=8, lmargin2=22)
         v.tag_configure("hr", foreground=pc["dim"])
         v.tag_configure("ask", foreground=pc["ask"], font=(fam, 10, "bold"))
+        rtl_bind(v, self.render)
         self.menu.pack(fill="both", expand=True)
         self.bind("<Escape>", lambda e: self.close())
 
@@ -738,14 +741,19 @@ class AIPanel(tk.Toplevel):
         v.delete("1.0", "end")
         for t in self.turns:
             if t["role"] == "user":
-                v.insert("end", t["shown"] + "\n", ("ask", "rtl") if is_rtl(t["shown"]) else ("ask",))
+                rtl_insert(v, t["shown"], ("ask",))
+            elif has_rtl(t["text"]):
+                rtl_insert(v, t["text"])
             else:
                 for part, tags in md_segments(t["text"]):
                     v.insert("end", part, tags)
-        for part, tags in md_segments(self.answer) if self.answer else []:
-            v.insert("end", part, tags)
+        if has_rtl(self.answer):
+            rtl_insert(v, self.answer)
+        elif self.answer:
+            for part, tags in md_segments(self.answer):
+                v.insert("end", part, tags)
         if self.error:
-            v.insert("end", self.error, ("rtl",))
+            rtl_insert(v, self.error)
         v.config(state="disabled")
         v.see("end")
 

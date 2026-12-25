@@ -381,6 +381,10 @@ def run_parallel(items, fn, workers, cancel, on_result):
     return count[0]
 
 
+class TestAborted(Exception):
+    """هسته‌ی تست وسط کار متوقف/ری‌استارت شد: نتیجه‌ای نداریم و اکانت نباید «مرده» ثبت شود."""
+
+
 def test_fail_text(exc):
     """علت کوتاه شکست تست برای ستون Status."""
     if isinstance(exc, UnsupportedAccount):

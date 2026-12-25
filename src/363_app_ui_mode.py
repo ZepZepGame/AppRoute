@@ -108,6 +108,12 @@
     FA_UI.setdefault("Timers", "زمان‌ها")
     FA_UI.setdefault("More", "بیشتر")
     FA_UI.setdefault("Advanced tools", "ابزارهای پیشرفته")
+    FA_UI.setdefault("No cooldown", "بدون کول‌داون")
+    FA_UI.setdefault("Connect automatically when the program opens", "اتصال خودکار هنگام باز شدن برنامه")
+    FA_UI.setdefault("Clash proxy type or plugin is not supported", "نوع یا افزونه‌ی این سرور پشتیبانی نمی‌شود")
+    FA_UI.setdefault("Clash transport is not supported", "روش انتقال این سرور پشتیبانی نمی‌شود")
+    FA_UI.setdefault("PyYAML is not installed; Clash subscriptions cannot be read", "کتابخانه‌ی لازم نصب نیست؛ اشتراک این قالب خوانده نمی‌شود")
+    FA_UI.setdefault("The Clash file is not valid YAML", "فایل اشتراک سالم نیست")
 
     def fill_row_menu(self):
         """B3: منوی کوتاه؛ کارهای روزمره بالا، بقیه در زیرمنوهای هم‌خانواده (هیچ دستوری حذف نشده)."""
@@ -136,15 +142,26 @@
         m.add_separator()
         m.add_command(label="VPN / Direct", command=self.route_toggle, **pic("direct16"))   # N13 (373)
         m.add_cascade(label="Tunnel", menu=self.tunnel_sub, **pic("vpn16"))
+        if adv:                                                                     # قانون‌های آماده برای همین برنامه (374)
+            quick = self.quick_menu(m, self.selected_items)
+            self._row_subs.append(quick)
+            m.add_cascade(label="Ready rules for this program", menu=quick)
         m.add_command(label="This app's IP", command=self.ip_check_selected)        # Y12 (369)
+        FA_UI.setdefault("Move to main screen", "آوردن به مانیتور اصلی")
+        FA_UI.setdefault("Always open on main screen", "همیشه روی مانیتور اصلی باز شود")
+        self.v_main_screen = tk.BooleanVar(value=bool(self.settings.get("open_on_primary")))
+        m.add_command(label="Move to main screen", command=self.main_screen_selected)
+        m.add_checkbutton(label="Always open on main screen", variable=self.v_main_screen, command=self.main_screen_toggle)
         m.add_separator()
         m.add_command(label="Edit...", command=self.edit_item)
         m.add_command(label="Delete", command=self.delete_item)
         m.add_separator()
-        group("Timers", [("Reset timers", self.reset_cooldown),
+        timers = group("Timers", [("Reset timers", self.reset_cooldown),
                          ("Mark as closed / Start cooldown now", self.mark_closed_selected),
                          ("Set running time...", lambda: self.ask_timer("run")),
                          ("Set cooldown left...", lambda: self.ask_timer("cd"))], **pic("wait16"))
+        self.v_row_nocd = tk.BooleanVar(value=False)                       # CD1: تیک در row_menu_popup تنظیم می‌شود
+        timers.add_checkbutton(label="No cooldown", variable=self.v_row_nocd, command=self.toggle_no_cooldown)
         more = group("More", [("Duplicate", self.duplicate_item), ("Tags...", self.edit_tags),
                        ("Bulk edit...", self.bulk_dialog), ("Auto run...", self.auto_dialog), (None, None),
                        ("Copy name", lambda: self.copy_field("name")),
