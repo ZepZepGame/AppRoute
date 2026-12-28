@@ -161,12 +161,19 @@
         if it.get("notes"):
             lines.append("Notes: " + it["notes"])
         lines.append("Cooldown length: " + fmt(self.cd_sec(it)))
+        if self.cfs_is_claude(it):                              # CF3 (386)
+            lines.append(fa_text("File access") + ": " + self.cfs_state(it))
         if state == "running" and it.get("run_start"):
             lines.append("Running for: " + fmt(time.time() - it["run_start"]))
         if self.cooldown_left(it) > 0:
             lines.append("Cooldown left: " + fmt(self.cooldown_left(it)))
         if self.tunnel_ref(it):
             lines.append("Tunnel: " + self.tunnel_label(it))
+            if str(self.tunnel_ref(it)).startswith(CHAIN_PREFIX):     # CH9
+                c = find_chain(self.tstore.data, self.tunnel_ref(it))
+                n, why = self.chain_break(c) if c else (0, "")
+                if n:
+                    lines.append("\u26d4 " + fa_text("Blocked at hop {0}: {1}").format(n, fa_text(why)))
             if self.proxy_also(it):                                  # U28
                 lines.append("Also proxy: 127.0.0.1:%s" % (self.inst_port(it) or "?"))
         elif not it.get("tunnel") and it.get("proxy") != "off" and self.settings.get("default_is_account"):     # Y1: Default بدون اکانت پیش‌فرض بی‌صدا «آزاد» نمی‌ماند
@@ -380,8 +387,7 @@
         dlg.update_idletasks()
         w = w or dlg.winfo_reqwidth()
         h = dlg.winfo_reqheight()
-        x = self.winfo_rootx() + max(0, (self.winfo_width() - w) // 2)
-        y = self.winfo_rooty() + max(0, (self.winfo_height() - h) // 3)
+        x, y = self.dialog_spot(w, h)                  # WP2: پنجره‌ی اصلی پنهان (Mini) = وسط صفحه
         dlg.geometry(f"{w}x{h}+{x}+{y}")
 
     def _modal(self, dlg, focus=None):
@@ -566,6 +572,26 @@
         cb_tun.grid(row=r, column=1, sticky="w", pady=4)
         self.help_attach(cb_tun, "col:tunnel")                                                    # Y10
         r += 1
+        cb_iso, v_iso = None, None                            # پروفایل جدای مرورگر؛ در بخش اصلی دیالوگ
+        if it and self.iso_exe(it):
+            for en, fa in (("Separate browser profile for this tunnel account (sign in again)",
+                            "پروفایل جدای مرورگر برای این اکانت تونل (ورود دوباره)"),
+                           ("This shortcut will use its own copy of the browser profile and you will have to sign in again in it. Close the browser before the next Start. Turn on?",
+                            "این شورتکات نسخه‌ی جدای خودش از پروفایل مرورگر را می‌گیرد و باید دوباره در آن وارد حساب شوید. پیش از اجرای بعدی مرورگر را ببندید. روشن شود؟")):
+                FA_UI.setdefault(en, fa)
+                FA_REV.setdefault(FA_UI[en], en)
+            sp0 = it.get("special")
+            v_iso = tk.BooleanVar(value=bool((sp0.get("opts") or {}).get("isolated", True)) if isinstance(sp0, dict) else False)
+
+            def iso_warn():
+                if v_iso.get() and not messagebox.askokcancel(
+                        "Edit", fa_text('This shortcut will use its own copy of the browser profile and you will have to sign in again in it. Close the browser before the next Start. Turn on?'),
+                        icon="warning", parent=dlg):
+                    v_iso.set(False)
+            cb_iso = ttk.Checkbutton(frm, variable=v_iso, command=iso_warn,
+                                     text="Separate browser profile for this tunnel account (sign in again)")
+            cb_iso.grid(row=r, column=1, columnspan=2, sticky="w", pady=2)
+            r += 1
         quick_picked, quick_changes, quick_row = {}, {}, None          # قانون‌های آماده (374): با OK اعمال می‌شوند
         if self.ui_advanced():
             quick_row = ttk.Menubutton(frm, text="Ready rules for this program")
@@ -679,6 +705,10 @@
             else:
                 item.pop("no_cooldown", None)
             dlg.destroy()
+            if new:
+                self.ask_isolate([item])
+            elif v_iso is not None and (v_iso.get() or isinstance(item.get("special"), dict)):
+                self.set_iso(item, v_iso.get())
             self.save()
             if quick_changes:
                 self.quick_set([item], list(quick_changes.values()))
@@ -695,7 +725,7 @@
         ttk.Button(bf, text="OK", command=ok).pack(side="right")
 
         # U5: فقط نام/مقصد/پوشه/تونل دیده می‌شود؛ بقیه در بخش بازشونده (پیش‌فرض بسته)
-        basic = {int(w.grid_info()["row"]) for w in (ents["name"], ents["target"], ents["start_in"], cb_tun, quick_row) if w}
+        basic = {int(w.grid_info()["row"]) for w in (ents["name"], ents["target"], ents["start_in"], cb_tun, cb_iso, quick_row) if w}
         extra = [w for w in frm.grid_slaves() if int(w.grid_info()["row"]) not in basic]
         for w in extra:
             w.grid_remove()

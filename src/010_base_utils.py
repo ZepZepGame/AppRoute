@@ -29,6 +29,8 @@ AppRoute (GUI - بدون CMD)
 import atexit
 import base64
 import calendar
+import csv
+import ctypes
 import hashlib
 import io
 import json
@@ -49,12 +51,44 @@ import platform
 import zipfile
 import zlib
 import collections
+import http.client
 import secrets
 import urllib.error
 import urllib.parse
 import urllib.request
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
+import tkinter.font
+
+# ---------- CR1: آزادسازی اشیای Tk فقط در نخ اصلی ----------
+# GC ممکن است داخل هر نخی اجرا شود؛ __del__ متغیر/عکس/فونت Tk از نخ دیگر منتظر نخ اصلی می‌ماند و اگر نخ اصلی
+# همان لحظه داخل Thread.start() باشد، کل برنامه برای همیشه قفل می‌شود.
+_TK_DEAD = collections.deque()
+
+
+def tk_gc_guard(*classes):
+    for cls in classes:
+        def guarded(self, _orig=cls.__del__):
+            if threading.current_thread() is threading.main_thread():
+                _orig(self)
+            else:
+                _TK_DEAD.append((_orig, self))        # نگه داشتن تا نخ اصلی
+        cls.__del__ = guarded
+
+
+def tk_gc_drain():
+    """فقط در نخ اصلی کاری می‌کند."""
+    if threading.current_thread() is not threading.main_thread():
+        return
+    while _TK_DEAD:
+        orig, obj = _TK_DEAD.popleft()
+        try:
+            orig(obj)
+        except Exception:
+            pass
+
+
+tk_gc_guard(tk.Variable, tk.Image, tkinter.font.Font)
 
 COOLDOWN_HOURS = 5          # پیش‌فرض؛ برای هر برنامه جدا هم قابل تنظیمه
 WARN_SEC = 120              # کمتر از این مقدار به پایان کول‌داون -> زرد
@@ -149,6 +183,15 @@ LOCAL_APPDATA = local_appdata(sys.argv, os.environ) if sys.platform.startswith("
 DATA_ROOT, DATA_NOTE = data_root(app_dir(), LOCAL_APPDATA)
 DATA_FILE = os.path.join(DATA_ROOT, "shortcuts.json")
 LOG_FILE = os.path.join(DATA_ROOT, "shortcut_manager.log")
+ERROR_LOG = os.path.join(DATA_ROOT, "errors.log")      # خطاها
+CRASH_LOG = os.path.join(DATA_ROOT, "crash.log")       # کرش‌ها (پایتون و سخت)
+_RE_ERRLINE = re.compile(r"(?i)error|failed|exception|traceback|did not exit cleanly|\[FAIL\]|^conn: bad")
+_ROUTINE_FAILS = ("delay test failed", "speed test failed", "info test failed", "active delay:")   # نتیجه‌ی عادی تست اکانت‌ها
+
+
+def log_path_for(msg):
+    """خطا -> errors.log؛ بقیه -> shortcut_manager.log."""
+    return ERROR_LOG if _RE_ERRLINE.search(msg) and not msg.startswith(_ROUTINE_FAILS) else LOG_FILE
 if DATA_NOTE:
     try:
         with open(LOG_FILE, "a", encoding="utf-8") as _f:
@@ -178,7 +221,7 @@ def set_dpi_awareness():
 DPI_AWARE = set_dpi_awareness()
 NO_WINDOW = 0x08000000 if IS_WIN else 0
 
-APP_VERSION = "2.3"
+APP_VERSION = "2.4"
 APP_DIR = app_dir()
 SM_DIR = os.path.join(DATA_ROOT, "sm_data")      # داده‌های زمان اجرا: tunnel.json / ai.json / core / cfg / logs
 
@@ -210,7 +253,11 @@ DEFAULT_SETTINGS = {"ask_tunnel_add": True, "ask_cooldown_add": True, "mini_orde
                     # P6: System proxy ویندوز: off | proxy | pac؛ sysproxy_last = آخرین آدرس اعمال‌شده (برای پاک‌سازی بعد از کرش)
                     "sysproxy": "off", "sysproxy_last": "",
                     # Q5: بازه‌ی delay دوره‌ای اکانت‌های فعال (دقیقه)؛ 0 = خاموش
-                    "active_delay_min": 5}
+                    "active_delay_min": 5,
+                    # ST10: پاک‌کردن خودکار کش وقتی داده‌ها بیشتر از این (مگابایت) شد؛ 0 = خاموش
+                    "storage_auto_mb": 0,
+                    # GE1: اجازه‌ی درخواست بیرونی موقعیت خود / پرچم مقصد؛ None = هنوز پرسیده نشده
+                    "geo_me_consent": None, "map_dest_geo": None}
 
 # حالت پروکسی هر برنامه: "" = طبق تنظیم کلی | on = همیشه | off = هیچ‌وقت
 PROXY_MODES = [("Follow global setting", ""), ("Always use proxy", "on"), ("Never use proxy", "off")]

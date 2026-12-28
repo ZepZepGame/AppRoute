@@ -394,12 +394,12 @@ def cooldown_bar(fraction, seconds_text="", cells=CD_BAR_CELLS):
 
 
 def tunnel_badge(label, cc="", ref_kind=""):
-    """بج ستون Tunnel: '\u21c4 [US] name'؛ خالی = مستقیم. ref_kind: group (Auto) / manual / account."""
+    """بج ستون Tunnel: '\u21c4 [US] name'؛ خالی = مستقیم. ref_kind: group (Auto) / manual / chain (CH زنجیره) / account."""
     if not label:
         return ""
     cc = str(cc or "").strip().upper()[:2]
-    head = {"group": "\u2605", "manual": "\u21c4"}.get(ref_kind, "\u21c4")
-    return f"{head} [{cc}] {label}" if cc else f"{head} {label}"
+    head = {"group": "\u2605", "manual": "\u21c4", "chain": "\u26d3"}.get(ref_kind, "\u21c4")
+    return f"{head} [{cc}] {label}" if cc else f"{head} [VPN] {label}"       # TN2: کشور نامعلوم = نشان عمومی
 
 
 def net_badge(kind):

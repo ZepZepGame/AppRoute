@@ -28,9 +28,7 @@
             text = str(note[0])
         ended = bool(ov.text) and not text
         try:
-            win = self.mini if self.mini_active() else self
-            ov.anchor = ((win.winfo_rootx(), win.winfo_rooty(), win.winfo_width(), win.winfo_height())
-                         if win.winfo_viewable() else None)
+            ov.anchor = None                  # WP1: همیشه یک جای ثابت (پایین، وسط ناحیه‌ی کار صفحه‌ی اصلی)
             pal = getattr(self, "_pal", None)
             if pal:
                 ov.colors = (pal["surface2"], pal["fg"], "#e8b339", pal["border"])
@@ -159,10 +157,30 @@
             self.busy_sync()
             self.update_idletasks()
 
+    PF_TRIES = 4
+    PF_NAMES = ("First test", "Second test", "Third test", "Fourth test")
+
     def _staged_preflight(fn):
         def tunnel_preflight(self, ref):
             self.launch_stage(4)
-            return self.off_ui(lambda: fn(self, ref))
+            if not getattr(self, "_launch_manual", False) or threading.current_thread() is not threading.main_thread():
+                return fn(self, ref)                     # اجرای خودکار: یک تست، بدون پنجره
+            prog, stop = {"n": 1}, threading.Event()
+
+            def work():
+                for n in range(1, self.PF_TRIES + 1):
+                    prog["n"] = n
+                    try:
+                        return fn(self, ref)
+                    except ProxyError:
+                        self.log(f"tunnel: preflight attempt {n}/{self.PF_TRIES} failed")
+                        if n == self.PF_TRIES or stop.wait(1.5):
+                            raise
+            try:
+                return self.off_ui(work, prog, stop)
+            except ProxyError:
+                self._pf_failed = True                   # start: پنجره‌ی «تست دوباره / آزاد»
+                raise
         return tunnel_preflight
 
     tunnel_preflight = _staged_preflight(tunnel_preflight)
@@ -216,11 +234,11 @@
                 it["tunnel"] = old
                 self.save_soon()
 
-        acts = [("Try again", again), ("Another account", other)]
+        acts = [("Test again", again), ("Another account", other)]
         if not it.get("strict"):
-            acts.append(("Run without VPN", direct))
+            acts.append(("Free (no VPN)", direct))
         elif not self.lockdown_on() and not adv_cfg(it)["delay_s"]:      # Lockdown/تأخیر شروع: اجرای مستقیم ندارد
-            acts.append(("Run without VPN", direct_locked))
+            acts.append(("Free (no VPN)", direct_locked))
         acts += [a for a in self.fix_actions(for_error=True) if a[0] in ("Run as Administrator", "Get core")]
         text = fa_text('"{0}" did not start, because the VPN connection is not ready.').format(it["name"])
         self.fix_show("Fix it", text + "\n\n" + str(err)[:400], acts)
@@ -287,11 +305,20 @@
     class LaunchCancelled(Exception):
         pass
 
-    def off_ui(self, work):
+    def off_ui(self, work, prog=None, stop_ev=None):
         """work (بدون Tk) در thread؛ رابط زنده می‌ماند. فقط هنگام اجرای دستی."""
         if not getattr(self, "_launch_manual", False) or threading.current_thread() is not threading.main_thread():
             return work()
         res, stop, done = [], [], tk.BooleanVar(self)
+        t0, info = time.monotonic(), tk.StringVar(self)
+
+        def show():
+            text = fa_text("{0} s").format(int(time.monotonic() - t0))
+            if prog:
+                text = fa_text(self.PF_NAMES[prog["n"] - 1]) + " \u00b7 " + text
+                note = fa_text("The previous test failed; testing again") if prog["n"] > 1 else " "
+                text = note + "\n" + text               # همیشه دو خط؛ ارتفاع پنجره عوض نشود
+            info.set(text)
 
         def run():
             try:
@@ -306,6 +333,7 @@
         def poll():
             if done.get():
                 return
+            show()
             if res:
                 done.set(True)
             else:
@@ -316,9 +344,15 @@
             w.title("VPN")
             if self.winfo_viewable():
                 w.transient(self)
-                w.geometry(f"+{self.winfo_rootx() + 80}+{self.winfo_rooty() + 80}")
-            ttk.Label(w, text=fa_text(self.LAUNCH_STAGES[3]), padding=16).pack()
+            steps = [("\u25b6 " if i == 3 else "\u2713 ") + fa_text(s) for i, s in enumerate(self.LAUNCH_STAGES)]
+            ttk.Label(w, text="\n".join(steps), padding=(16, 16, 16, 8), justify="right" if get_lang() == "fa" else "left").pack()
+            if prog:                                         # اندازه‌ی پنجره با بلندترین متن گرفته شود
+                info.set(fa_text("The previous test failed; testing again") + "\n" + fa_text(self.PF_NAMES[-1])
+                         + " \u00b7 " + fa_text("{0} s").format(999))
+            ttk.Label(w, textvariable=info, padding=(16, 0, 16, 12), justify="center").pack()
             ttk.Button(w, text="Cancel", command=cancel).pack(pady=(0, 12))
+            self._center(w)                                  # WP2
+            show()
             w.protocol("WM_DELETE_WINDOW", cancel)
             threading.Thread(target=run, daemon=True).start()
             w.update_idletasks()
@@ -331,6 +365,8 @@
                 self.wait_variable(done)
         finally:
             self._waiting = False
+            if stop_ev:
+                stop_ev.set()                            # لغو: تست بعدی شروع نشود
             w.destroy()
         if stop:
             raise self.LaunchCancelled()
@@ -352,6 +388,7 @@
     def _cancellable(fn):
         def start(self, iid, auto=False, _delayed=False):
             self._launch_manual = not auto and not _delayed
+            self._pf_failed = False
             try:
                 return fn(self, iid, auto, _delayed)
             except self.LaunchCancelled:                  # برنامه اجرا نمی‌شود؛ قفل «فقط تونل» می‌ماند
@@ -370,6 +407,14 @@
     _core_watch = _hold(_core_watch, 1000)
     del _hold, _cancellable
     FA_UI.setdefault("Start cancelled", "اجرا لغو شد")
+    FA_UI.setdefault("First test", "تست اول")
+    FA_UI.setdefault("Second test", "تست دوم")
+    FA_UI.setdefault("Third test", "تست سوم")
+    FA_UI.setdefault("Fourth test", "تست چهارم")
+    FA_UI.setdefault("{0} s", "{0} ثانیه")
+    FA_UI.setdefault("The previous test failed; testing again", "تست قبلی ناموفق بود؛ دوباره تست می‌شود")
+    FA_UI.setdefault("Test again", "تست دوباره")
+    FA_UI.setdefault("Free (no VPN)", "آزاد (بدون تونل)")
 
     # ---------- UX6: تب تونل مرتب (نوار تست فقط هنگام تست، ستون خوانا، بنر فارسی) ----------
     DEFAULT_SETTINGS.setdefault("acc_simple", False)
@@ -460,7 +505,8 @@
         def tdash_build(self, parent):
             old = fn(self, parent)
             old.pack_forget()
-            self.top_cv = tk.Canvas(self.nb, width=self.TOPNET_W, height=self.TOPNET_H, highlightthickness=0, bd=0)
+            self.top_cv = tk.Canvas(self.nb, width=self.TOPNET_W, height=self.TOPNET_H, highlightthickness=0, bd=0, cursor="hand2")
+            self.top_cv.bind("<Button-1>", lambda e: self.active_retest(False))
             return old
         return tdash_build
 

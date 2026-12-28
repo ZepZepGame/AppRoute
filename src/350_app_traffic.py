@@ -92,6 +92,8 @@
             return True
         if str(ref).startswith(GROUP_PREFIX):
             return find_group(self.tstore.data, ref) is not None
+        if str(ref).startswith(CHAIN_PREFIX):
+            return find_chain(self.tstore.data, ref) is not None
         return self.tstore.get_account(ref) is not None
 
     def guard_apps(self):
@@ -468,6 +470,9 @@
         mb_more = ttk.Menubutton(g3, text="More")                    # U12: Limits... از نوار به منو رفت
         mb_more["menu"] = mm = tk.Menu(mb_more, tearoff=0)
         mm.add_command(label="Limits...", command=self.limits_dialog)
+        mm.add_separator()                                          # TR1
+        mm.add_cascade(label=fa_text("Ready rules for this program"), menu=self.quick_menu(mm, self.tr_rule_items))
+        mm.add_command(label=fa_text("Manage rules..."), command=self.routing_dialog)
         mb_more.pack(side="left", padx=2)
         foot = ttk.Frame(body)                                     # گزارش سه‌خطیِ اسکرول‌پذیر
         foot.pack(side="bottom", fill="x", pady=(6, 0))
@@ -483,10 +488,14 @@
         self.tr_tot.pack(side="left", fill="x", expand=True)
         wrap = ttk.Frame(body)
         wrap.pack(fill="both", expand=True)
-        self.tr_tree = tv = ttk.Treeview(wrap, columns=[c[0] for c in self.TR_COLS], show="headings", selectmode="extended")
+        self.tr_tree = tv = ttk.Treeview(wrap, columns=[c[0] for c in self.TR_COLS], show="tree headings", selectmode="extended",
+                                         displaycolumns=[c[0] for c in self.TR_COLS if c[0] != "name"])
         for c, t, w in self.TR_COLS:
             tv.heading(c, text=t, command=lambda cc=c: self.tr_sort_by(cc))
             tv.column(c, width=w, anchor="w", stretch=False)
+        tv.heading("#0", text="Name", anchor="w", command=lambda: self.tr_sort_by("name"))     # TR1: آیکون + نام
+        tv.column("#0", width=200, anchor="w", stretch=False)
+        self._tr_imgs = {}
         vs = ttk.Scrollbar(wrap, orient="vertical", command=tv.yview)
         hs = ttk.Scrollbar(wrap, orient="horizontal", command=tv.xview)
         tv.configure(yscrollcommand=vs.set, xscrollcommand=hs.set)
@@ -569,13 +578,15 @@
             cells = {"path": r["path"] or r["name"], "status": fa_text(r["status"]), "route": fa_text(r["route"]),
                      "speed": sp, "last": last, "name": r["name"]}
             vals = tuple(cells[c] if c in cells else fmt_bytes(r[c]) for c, _t, _w in self.TR_COLS)
+            img = self._tr_imgs[iid] = self.mini_app_icon(r["key"], r["name"], 16)[0]   # بی‌آیکون = آیکون پیش‌فرض
             if iid in old:
-                tv.item(iid, values=vals, tags=(r["status"],))
+                tv.item(iid, text=" " + r["name"], image=img, values=vals, tags=(r["status"],))
             else:
-                tv.insert("", pos, iid=iid, values=vals, tags=(r["status"],))
+                tv.insert("", pos, iid=iid, text=" " + r["name"], image=img, values=vals, tags=(r["status"],))
             want.append(iid)
         for iid in old - set(want):
             tv.delete(iid)
+            self._tr_imgs.pop(iid, None)
         for pos, iid in enumerate(want):
             tv.move(iid, "", pos)
         if rows:
@@ -662,6 +673,9 @@
         m.add_command(label="Set Direct (explicit)...", command=self.tr_direct)
         m.add_separator()
         m.add_command(label="Block internet", command=lambda: self.tr_block(True))
+        m.add_separator()
+        m.add_cascade(label=fa_text("Ready rules for this program"), menu=self.quick_menu(m, self.tr_rule_items))
+        m.add_command(label=fa_text("Manage rules..."), command=self.routing_dialog)
         m.add_separator()
         m.add_command(label="Open location", command=lambda: self.tr_open(keys[0]))
         m.add_command(label="Copy path", command=lambda: (self.clipboard_clear(), self.clipboard_append("\n".join(keys))))
@@ -840,6 +854,7 @@
     def tunnel_tick(self):
         self.lockdown_watch()
         self.guard_watch()
+        self.guard_sync()                        # EG1
         try:
             self.failover_tick()                     # 9C.7 (خودش با interval محدود می‌شود)
         except Exception as e:

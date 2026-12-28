@@ -1,5 +1,12 @@
     # ---------- drop / import ----------
     def on_drop(self, files):
+        shared = [f for f in files if self.share_sniff(f)]      # SH2: فایل اکانت دریافتی، از هر تبی
+        if shared:
+            for f in shared:
+                self.share_import(f)
+            files = [f for f in files if f not in shared]
+            if not files:
+                return
         if self.current_tab() != "programs":
             self.select_tab("programs")         # Drop فقط برای لیست برنامه‌هاست
         save, rest = None, []
@@ -102,7 +109,7 @@
             exe = exe_path()
             kind = special_kind(exe)
             head.config(text=f"Template: {SPECIAL_TITLES[kind]}" + ("" if exe else fa_text('  (select the program first)')))
-            note.config(text=(fa_text('For a separate tunnel account per item (several countries at once, no core restart): just pick the tunnel account. For Chrome/Edge/Brave/VS Code an isolated profile is always automatic (no tick needed): the program creates the folder and copies the chosen profile into it the first time (best to have the browser closed at the first Start); for Firefox give a separate Profile (one per item); for Claude Desktop the account name is enough. Without these, the tunnel covers the whole exe, all profiles get one account and Kill closes all windows. If the program is already open, the Running state may be inaccurate.')
+            note.config(text=(fa_text('For a separate tunnel account per item (several countries at once, no core restart): just pick the tunnel account. For Chrome/Edge/Brave tick Isolated profile or give a separate User Data dir; VS Code is isolated automatically; for Firefox give a separate Profile (one per item); for Claude Desktop the account name is enough. Without these, the tunnel covers the whole exe, all profiles get one account and Kill closes all windows. If the program is already open, the Running state may be inaccurate.')
                               if kind in SHARED_EXE_KINDS else ""))
             saved = sp.get("opts") if special_kind(sp.get("exe", "")) == kind and sp.get("exe") == exe else {}
             saved = saved or {}
@@ -133,6 +140,23 @@
                 st["vars"][key] = var
                 var.trace_add("write", refresh)
                 row += 1
+            if kind == "chromium" and chromium_root(exe):
+                for en, fa in (("Isolated profile (separate tunnel account)", "پروفایل جدا (اکانت تونل مستقل)"),
+                               ("With a tunnel account, this shortcut gets its own copy of the browser profile and you will have to sign in again in it. Close the browser before the first Start. Turn on?",
+                                "وقتی اکانت تونل انتخاب شده باشد، این شورتکات نسخه‌ی جدای خودش از پروفایل مرورگر را می‌گیرد و باید دوباره در آن وارد حساب شوید. پیش از اولین اجرا مرورگر را ببندید. روشن شود؟")):
+                    FA_UI.setdefault(en, fa)
+                    FA_REV.setdefault(FA_UI[en], en)
+                iso = tk.BooleanVar(value=bool(saved.get("isolated", True)))
+
+                def iso_warn(v=iso):
+                    if v.get() and not messagebox.askokcancel(
+                            "Special shortcut", fa_text('With a tunnel account, this shortcut gets its own copy of the browser profile and you will have to sign in again in it. Close the browser before the first Start. Turn on?'),
+                            icon="warning", parent=dlg):
+                        v.set(False)
+
+                ttk.Checkbutton(ff, text="Isolated profile (separate tunnel account)", variable=iso,
+                                command=iso_warn).grid(row=row, column=1, sticky="w", pady=1)
+                st["vars"]["isolated"] = iso
             refresh()
 
         cb.bind("<<ComboboxSelected>>", lambda e: v_exe.set(by_label.get(cb.get(), cb.get())))
@@ -158,6 +182,8 @@
                 return
             kind = special_kind(exe)
             o = collect()
+            if "isolated" in st["vars"]:          # خاموش هم باید ذخیره شود چون پیش‌فرض روشن است
+                o["isolated"] = bool(st["vars"]["isolated"].get())
             tgt, wd = build_special_cmdline(exe, kind, o)
             name = v_name.get().strip() or suggest_special_name(exe, kind, o)
             ref = tun_by_label.get(v_tun.get(), "")
@@ -280,6 +306,14 @@ foreach($p in $env:SM_LNKS.Split('|')){
         for p in confs:
             self.acc_imported(lambda p=p: self.tunnel_import_file(p))
         paths = [p for p in paths if p not in confs]
+        psi = [p for p in paths if psiphon_config_file(p)]        # کانفیگ سایفون = اکانت تونل
+        for p in psi:
+            self.psiphon_add(p)
+        paths = [p for p in paths if p not in psi]
+        ovpns = [p for p in paths if p.lower().endswith(".ovpn")]   # فایل اوپن‌وی‌پی‌ان = اکانت تونل
+        for p in ovpns:
+            self.ovpn_add_file(p)
+        paths = [p for p in paths if p not in ovpns]
         if not paths:
             return
         lnks = [p for p in paths if p.lower().endswith(".lnk")]
@@ -310,6 +344,7 @@ foreach($p in $env:SM_LNKS.Split('|')){
                 last = None
             messagebox.showinfo("Import", fa_text("AppRoute itself cannot be added to its own list."), parent=self)
         self.ask_route(self.items[before:])
+        self.ask_isolate(self.items[before:])
         self.ask_cooldown(self.items[before:])
         self.save()
         self.refresh_tree(select=last["id"] if last else None)
@@ -327,6 +362,20 @@ foreach($p in $env:SM_LNKS.Split('|')){
         if not messagebox.askyesno("Cooldown", fa_text('Should {0} have a cooldown after closing?\n\nYes = {1} hours (can be changed in Edit)\nNo = no cooldown').format(who, "%g" % COOLDOWN_HOURS), parent=self):
             for it in new:
                 it["no_cooldown"] = True
+
+    def ask_isolate(self, new):
+        """مرورگر تازه: پروفایل جدا پیش‌فرض روشن است؛ اگر از تونل رد می‌شود پرسیده می‌شود."""
+        new = [it for it in new if self.iso_exe(it)]
+        if not new:
+            return
+        on = True
+        if any(self.tunnel_ref(it) not in (None, "", "off", "manual") for it in new):
+            en = "Give each new browser shortcut its own profile and tunnel account?\n\nYes = separate (you sign in once again in it)\nNo = shared browser profile (all windows use one tunnel)"
+            FA_UI.setdefault(en, "برای هر شورتکات تازه‌ی مرورگر پروفایل و اکانت تونل جدا باشد؟\n\nبله = جدا (یک بار دوباره در آن وارد حساب می‌شوید)\nخیر = پروفایل مشترک مرورگر (همه‌ی پنجره‌ها یک تونل دارند)")
+            FA_REV.setdefault(FA_UI[en], en)
+            on = messagebox.askyesno("Tunnel", fa_text(en), parent=self)
+        for it in new:
+            self.set_iso(it, on)
 
     def ask_route(self, new):
         """B2: بعد از افزودن ساده بپرس برنامه از تونل رد شود یا آزاد باشد (یک بار برای همه‌ی انتخاب‌شده‌ها).
@@ -712,7 +761,9 @@ foreach($p in $env:SM_LNKS.Split('|')){
 
     def show_about(self):
         messagebox.showinfo(
-            "About", fa_text('AppRoute {0}\n\nProgram manager, tunnel and AI assistant.\n\nTunnel engine: sing-box (SagerNet), GPL-3.0-or-later\nhttps://github.com/SagerNet/sing-box\n\nMap data: Natural Earth (public domain), world-atlas\nFlags: flag-icons (MIT)\nOptional: cryptography (backup encryption)\n\nData stays next to the program in the sm_data folder; nothing is sent without your permission.').format(APP_VERSION) + "\n\nXray-core (XTLS), MPL-2.0\nhttps://github.com/XTLS/Xray-core",
+            "About", fa_text('AppRoute {0}\n\nProgram manager, tunnel and AI assistant.\n\nTunnel engine: sing-box (SagerNet), GPL-3.0-or-later\nhttps://github.com/SagerNet/sing-box\n\nMap data: Natural Earth (public domain), world-atlas\nFlags: flag-icons (MIT)\nOptional: cryptography (backup encryption)\n\nData stays next to the program in the sm_data folder; nothing is sent without your permission.').format(APP_VERSION) + "\n\nXray-core (XTLS), MPL-2.0\nhttps://github.com/XTLS/Xray-core"
+            + ("\n\npsiphon-tunnel-core (Psiphon Inc.), GPL-3.0\nhttps://www.gnu.org/licenses/gpl-3.0.html\n"
+               + psiphon_source_link() if psiphon_available() else ""),
             parent=self)
 
     CHANGES_TEXT = (

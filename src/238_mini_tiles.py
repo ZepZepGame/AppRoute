@@ -248,7 +248,9 @@ class MiniTiles(tk.Canvas):
             self.redraw()
             return
         self.select(d["iid"])                   # Q1/Q3: تک‌کلیک سلکت می‌کند؛ اگر کلیک دوم نیامد، پنجره‌ی «باز شود؟»
-        if self.app.states.get(d["iid"]) != "running":
+        if self.app.states.get(d["iid"]) == "running":
+            self.app.activate(d["iid"], quiet=True)     # CF3: برنامه‌ی باز با تک‌کلیک بالا می‌آید
+        else:
             self._ask_job = self.after(520, self.ask_open, d["iid"], e.x_root, e.y_root)     # 520 = کمی بیشتر از فاصله‌ی دابل‌کلیک Tk
 
     def on_double(self, e):

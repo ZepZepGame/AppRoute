@@ -275,6 +275,10 @@ class IconGrid(tk.Canvas):
         if d and not d["on"] and self.at(_e) == d["iid"] and self.on_name(_e) and self.app.group_is_lead(d["iid"]):
             self.app.group_toggle(d["iid"])               # NW2: کلیک روی نام سرگروه = باز/بسته
             return
+        if (d and not d["on"] and not _e.state & 0x5 and self.at(_e) == d["iid"]
+                and self.app.states.get(d["iid"]) == "running"):
+            self.app.activate(d["iid"], quiet=True)       # CF3
+            return
         if d and not d["on"] and d.get("was") and self.at(_e) == d["iid"] and self.on_name(_e):
             iid = d["iid"]
             self.app.rename_later(iid, lambda: self.rename(iid))

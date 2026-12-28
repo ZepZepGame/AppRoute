@@ -26,6 +26,7 @@ set "XDL=%LOCALAPPDATA%\AppRoute\sm_data\core\dl\Xray-windows-64.zip"
 if not exist "xray.zip" if exist "%XDL%" copy /y "%XDL%" "xray.zip" >nul
 if not exist "xray.zip" echo NOTE: xray.zip not found. The exe will NOT contain the Xray core. Download it once inside the app, then run this again.
 
+
 rem 2) tools: PyInstaller + optional cryptography (encrypted backups)
 %PY% -m pip install --upgrade pyinstaller cryptography pyyaml
 if errorlevel 1 (

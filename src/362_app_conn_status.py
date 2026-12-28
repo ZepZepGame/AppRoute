@@ -29,27 +29,36 @@
             except OSError:
                 return False
         net = any(tcp(h, p) for h, p in (("www.msftconnecttest.com", 80), ("8.8.8.8", 443), ("1.1.1.1", 443)))
-        res = {"net": net, "tun": None, "bad": [], "nref": len(refs)}
+        res = {"net": net, "tun": None, "bad": [], "bad_tags": [], "nref": len(refs), "ms": {}}
         if not port:
             return res
         if refs:
             for tag, name in refs.items():
-                try:
-                    ms = clash.delay(tag)
-                    if not ms or ms <= 0:
-                        raise CoreError("no delay")
-                except Exception:
+                for url in ("https://www.gstatic.com/generate_204", "https://cp.cloudflare.com/generate_204"):
+                    try:
+                        ms = clash.delay(tag, url=url, timeout_ms=8000)
+                        if ms > 0:
+                            res["ms"][tag] = ms
+                            break
+                    except Exception:
+                        pass
+                else:                       # هر دو مقصد ناموفق
                     res["bad"].append(name)
+                    res["bad_tags"].append(tag)
             res["tun"] = not res["bad"]
         else:
-            try:
-                import urllib.request as _ur
-                purl = f"http://127.0.0.1:{port}"
-                op = _ur.build_opener(_ur.ProxyHandler({"http": purl, "https": purl}))
-                with op.open("http://cp.cloudflare.com/generate_204", timeout=6) as r:
-                    res["tun"] = r.status in (200, 204)
-            except Exception:
-                res["tun"] = False
+            import urllib.request as _ur
+            purl = f"http://127.0.0.1:{port}"
+            op = _ur.build_opener(_ur.ProxyHandler({"http": purl, "https": purl}))
+            res["tun"] = False
+            for url in ("http://www.gstatic.com/generate_204", "http://cp.cloudflare.com/generate_204"):
+                try:
+                    with op.open(url, timeout=8) as r:
+                        res["tun"] = r.status in (200, 204)
+                except Exception:
+                    continue
+                if res["tun"]:
+                    break
         return res
 
     def conn_probe_start(self):
@@ -60,12 +69,14 @@
         port = int(sess.get("mixed_port") or 0) if running else 0
         ld = bool(self.settings.get("lockdown"))
         names = {a["id"]: (a.get("name") or a.get("address") or "?") for a in self.tstore.data.get("accounts", [])}
+        names.update({chain_ref(c): c.get("name") or "Chain"
+                      for c in self.tstore.data.get("chains") or [] if isinstance(c, dict) and c.get("id")})
         refs = {}
         for _iid, ref in list(self.tunnel_live.items()):         # اکانت‌های واقعا استفاده‌شده (گروه Auto جدا تست نمی‌شود)
             if ref == "manual":
                 refs["manual"] = "Manual proxy"
             elif not str(ref).startswith(GROUP_PREFIX):
-                refs["acct-" + ref] = names.get(ref, "?")
+                refs[ref if str(ref).startswith(CHAIN_PREFIX) else "acct-" + ref] = names.get(ref, "?")   # تگ زنجیره = خود شناسه
         clash = self.core.clash if running else None
         used = [tag[5:] for tag in refs if tag.startswith("acct-")]
         if running and not refs:
@@ -78,6 +89,7 @@
                 self.log(f"conn: probe failed: {type(res).__name__}: {str(res)[:100]}")
                 return
             res["health"] = self.conn_health(used) if running else ""
+            self._chain_ms = {t: res["ms"].get(t, 0) for t in refs if t.startswith(CHAIN_PREFIX)}
             self.conn_set(running, ld, res)
         self.run_bg(lambda: self.conn_probe(port, refs, clash), done)
 
@@ -126,7 +138,13 @@
             else:
                 detail = (detail + (fa_text('; ') if get_lang() == "fa" else "; ") if detail else "") + health
         old = getattr(self, "_conn", None)
-        self._conn = {"state": st, "msg": msg, "detail": detail, "why": why, "t": time.time()}
+        # یک شکست تنها آیکون سالم را قرمز نمی‌کند: چند ثانیه بعد دوباره تست می‌شود
+        self._conn_fails = getattr(self, "_conn_fails", 0) + 1 if why == "tun_bad" else 0
+        if self._conn_fails == 1 and old and old["why"] not in ("tun_bad", "idle", "net_off"):
+            self.after(3000, self.conn_probe_start)
+            return
+        self._conn = {"state": st, "msg": msg, "detail": detail, "why": why, "t": time.time(),
+                      "bad_tags": list(res.get("bad_tags") or [])}
         if not old or old["state"] != st or old["msg"] != msg:
             self.log(f"conn: {st} - {msg}" + (f" ({detail})" if detail else ""))
         self.conn_apply()
@@ -227,13 +245,95 @@
         return img
 
     def conn_click(self, mini=False):
-        st = self.conn_state()
-        text = st["msg"] + (" - " + st["detail"] if st.get("detail") else "")
-        if st["state"] in ("bad", "warn"):                          # Y5: مشکل = جمله + دکمه‌های «رفعش کن»
-            self.conn_probe_start()
+        bad = self.conn_state()["state"] in ("bad", "warn")
+        self.active_retest(mini)                                  # کلیک = پینگ و Delay اکانت فعال + بررسی دوباره
+        if bad:                                                   # Y5: مشکل = جمله + دکمه‌های «رفعش کن»
             return self.fix_dialog()
+
+    def retest_say(self, text, mini, secs=8):
         if mini and self.mini_active():
             self.mini_toast(text)
         else:
-            self.flash(text, 8)
-        self.conn_probe_start()                                   # کلیک = بررسی دوباره
+            self.flash(text, secs)
+
+    def active_retest(self, mini=False):
+        """کلیک روی نمودار/گیج/پرچم/دوشاخه (عادی و Mini): TCP ping و Real delay اکانت فعال، بعد تست دوباره‌ی اتصال.
+        اکانت فعال = اکانت‌های در حال استفاده؛ اگر نبود، اکانت پیش‌فرض."""
+        if getattr(self, "_retest_busy", False):
+            return
+        running = bool(self.core.running() and getattr(self.core, "clash", None))
+        targets = list(self.active_delay_targets()) if running else []
+        for ref in sorted({str(r) for r in self.tunnel_live.values() if str(r).startswith(CHAIN_PREFIX)}):
+            targets.append((ref, None))
+        default = self.tstore.data.get("default_account") or ""
+        if not targets and default:
+            targets = [(default if default.startswith((GROUP_PREFIX, CHAIN_PREFIX)) else "acct-" + default, default)]
+        rows = []
+        for tag, aid in targets[:5]:
+            a = self.tstore.get_account(aid) if aid else None
+            name = (a.get("name") or a.get("address") or "?") if a else fa_text("Group")
+            udp = a and str(a.get("protocol") or "").lower() in ("hysteria2", "tuic", "wireguard")
+            addr = (a.get("address"), a.get("port")) if a and not udp else None
+            rows.append((tag, aid if a else None, name, addr))
+        if not rows:
+            self.conn_probe_start()
+            return self.retest_say(fa_text("No active account to test"), mini)
+        clash = self.core.clash if running else None
+        self._retest_busy = True
+        self.retest_say(fa_text("Testing the active account..."), mini, 30)
+
+        def job():
+            try:
+                known = set((clash.proxies() or {}).get("proxies") or {}) if clash else set()
+            except CoreError:
+                known = set()
+            out = []
+            for tag, aid, name, addr in rows:
+                ping = ms = None                       # None = قابل اندازه‌گیری نبود؛ 0 = ناموفق
+                if addr and addr[0] and addr[1]:
+                    try:
+                        ping = tcp_ping(*addr)
+                    except (OSError, ValueError):
+                        ping = 0
+                if clash and (not known or tag in known):
+                    try:
+                        ms = max(0, int(clash.delay(tag) or 0))
+                    except CoreError:
+                        ms = 0
+                out.append((aid, name, ping, ms))
+            return out
+
+        def show(v):
+            return "-" if v is None else ("Timeout" if not v else f"{v} ms")
+
+        def done(ok, res):
+            self._retest_busy = False
+            if not ok:
+                self.log(f"retest: error {type(res).__name__}")
+                return self.retest_say(fa_text("The test failed"), mini)
+            lines = []
+            with self.tstore.lock:
+                for aid, name, ping, ms in res:
+                    a = self.tstore.get_account(aid) if aid else None
+                    if a:
+                        if ping is not None:
+                            apply_test_result(a, "tcp", ping)
+                        if ms is not None:
+                            apply_test_result(a, "real", ms)
+                            if ms:
+                                self.acc_msg.pop(aid, None)
+                            else:
+                                self.acc_msg[aid] = "Timeout"
+                    lines.append(fa_text("{0}: ping {1}, delay {2}").format(name, show(ping), show(ms)))
+            self.tstore.save()
+            self.log("retest: " + ", ".join(f"ping={show(p)} delay={show(m)}" for _a, _n, p, m in res))
+            self.acc_refresh()
+            self.retest_say(" | ".join(lines), mini)
+            self.conn_probe_start()                    # تست دوباره‌ی اتصال و به‌روزشدن نشانگر
+        self.run_bg(job, done)
+
+    FA_UI.setdefault("Testing the active account...", "در حال تست اکانت فعال...")
+    FA_UI.setdefault("No active account to test", "اکانت فعالی برای تست نیست")
+    FA_UI.setdefault("The test failed", "تست انجام نشد")
+    FA_UI.setdefault("{0}: ping {1}, delay {2}", "{0}: پینگ {1}، دیلی {2}")
+    FA_UI.setdefault("Group", "گروه")

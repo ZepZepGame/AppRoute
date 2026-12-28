@@ -667,3 +667,22 @@ for _en, _fa in (
     ('Raw JSON: must be a valid JSON object with a type field.', 'Raw JSON: باید یه object معتبر JSON با فیلد type باشه.'),
 ):
     FA_UI.setdefault(_en, _fa)
+
+# R7: برچسب‌هایی که بازبینی ترجمه بی‌معادل پیدا کرد
+for _en, _fa in (
+    ('Hide', 'پنهان کن'), ('Account', 'اکانت'), ('Delete all', 'حذف همه'), ('Restore', 'بازیابی'),
+    ('Detect location', 'تشخیص مکان'), ('My location', 'مکان من'), ('Info test', 'آزمون اطلاعات'), (' DNS ', ' دی‌ان‌اس '),
+    ('Save log', 'ذخیره‌ی گزارش'), ('Auto group', 'گروه خودکار'),
+    ('Path: {0}\nInstalled: {1}    Tested version: {2}', 'مسیر: {0}\nنصب‌شده: {1}    نسخه‌ی آزموده: {2}'),
+    ('Download core', 'دانلود هسته'), ('Allow LAN', 'اجازه به شبکه‌ی محلی'), ('Add shortcut', 'افزودن میان‌بر'),
+    ('Tunnel only', 'فقط تونل'), ('Edit special shortcut', 'ویرایش میان‌بر ویژه'), ('Special shortcut', 'میان‌بر ویژه'),
+    ('Create', 'بساز'), ('Add program / shortcut', 'افزودن برنامه یا میان‌بر'), ('Firewall', 'دیوار آتش'),
+    ('Subscription is blocked; trying tunnel {0} of {1}...', 'اشتراک مسدود است؛ امتحان تونل {0} از {1}...'),
+    ('Choose account', 'انتخاب اکانت'), ('Desktop shortcut', 'میان‌بر دسکتاپ'), ('tunnel.json', 'فایل تونل'),
+    ('Change password...', 'تغییر رمز...'), ('DPAPI', 'رمزنگاری ویندوز'), ('Update', 'به‌روزرسانی'),
+    ('Rollback', 'برگشت به نسخه‌ی قبل'), ('Report', 'گزارش'), ('Limit', 'حد مصرف'), ('Set Direct', 'مستقیم کردن'),
+    ('Tunnel entire system', 'تونل کردن کل سیستم'), ('no delay', 'بدون تأخیرسنجی'), ('Kill all', 'بستن اجباری همه'),
+    ('Move to main screen', 'انتقال به صفحه‌ی اصلی'), ('Always open on main screen', 'همیشه روی صفحه‌ی اصلی باز شود'),
+    ('VPN', 'وی‌پی‌ان'), ('Psiphon', 'سایفون'), ('Locks', 'قفل‌ها'),
+):
+    FA_UI.setdefault(_en, _fa)

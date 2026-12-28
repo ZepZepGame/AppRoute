@@ -171,6 +171,9 @@
         self.bind("<Control-k>", lambda e: self.palette())
         mt.add_command(label="Statistics...", command=self.stats_dialog)
         mt.add_command(label="Backup & Restore...", command=self.bk_dialog)
+        self.share_fa()                                      # SH4: ارسال/دریافت در حالت ساده هم در دسترس است
+        mt.add_command(label="Send to another system...", command=self.share_dialog)
+        mt.add_command(label="From shared file (.arshare)...", command=self.share_open)
         mt.add_command(label="Find program...", accelerator="Ctrl+F", command=self.find_program)
         self.bind("<Control-f>", lambda e: self.find_program() if self.current_tab() == "programs" else None)
         mb.add_cascade(label="Tools", menu=mt)
@@ -179,6 +182,15 @@
         mt.add_command(label="Redo  (Ctrl+Y)", command=lambda: self.history_step(False))
         mt.add_separator()
         mt.add_command(label="Restart as administrator", command=self.restart_admin)
+        for en, fa in (("Test crash", "تست کرش"), ("Test error (program stays open)", "تست خطا (برنامه باز می‌ماند)"),
+                       ("Test hard crash (program closes)", "تست کرش واقعی (برنامه بسته می‌شود)"),
+                       ("The program will close at once, as in a real crash. Continue?",
+                        "برنامه مثل یک کرش واقعی فورا بسته می‌شود. ادامه می‌دهید؟")):
+            FA_UI.setdefault(en, fa)
+        tc = tk.Menu(mt, tearoff=0)
+        tc.add_command(label="Test error (program stays open)", command=self.test_crash_python)
+        tc.add_command(label="Test hard crash (program closes)", command=self.test_crash_hard)
+        mt.add_cascade(label="Test crash", menu=tc)
         if adv:
             mt.add_command(label="Remove all old proxy firewall rules", command=self.fw_remove_all)
         na = tk.Menu(mb, tearoff=0)                                                      # 375
@@ -331,7 +343,8 @@
         self.tun_nb = ttk.Notebook(body)
         self.tun_nb.pack(fill="both", expand=True)
         pages = []
-        for title in ("Accounts", "Subscriptions", "Connections/Log", "Map"):
+        self.chain_fa()                                          # ترجمه‌ی «Chain» باید پیش از ساخت تب ثبت شود
+        for title in ("Accounts", "Subscriptions", "Connections/Log", "Map", "Chain"):          # CH4
             pages.append(ttk.Frame(self.tun_nb))
             self.tun_nb.add(pages[-1], text=f" {title} ")
         self._sub_sig = None
@@ -340,8 +353,9 @@
         self.build_accounts_page(pages[0])
         self.map_page = pages[3]
         self.acc_map(pages[3])                                  # نقشه تب مجزا (قبلا پنجره‌ی جدید)؛ بعد از acc_tree
+        self.chain_tab_build(pages[4])                          # CH4
         sub = self.settings.get("tun_sub")                      # 7.16: زیرتب فعال
-        if sub in (1, 2, 3):
+        if sub in (1, 2, 3, 4):
             self.tun_nb.select(pages[sub])
         self.tun_nb.bind("<<NotebookTabChanged>>", self.on_tun_sub_changed)
         self._core_busy = self._speed_busy = False
@@ -350,6 +364,8 @@
 
     def on_tun_sub_changed(self, _e=None):
         i = self.tun_nb.index(self.tun_nb.select())
+        if i == 4:
+            self.chain_refresh()                                # CH4: نام اکانت‌ها تازه شود
         if self.settings.get("tun_sub", 0) != i:
             self.settings["tun_sub"] = i
             self.save_soon()
@@ -373,7 +389,7 @@
         hsb.grid(row=1, column=0, sticky="ew")
         box.rowconfigure(0, weight=1)
         box.columnconfigure(0, weight=1)
-        for tag, color in (("good", "#1b7f3b"), ("mid", "#9a6b00"), ("bad", "#b3261e")):
+        for tag, color in (("good", "#1b7f3b"), ("mid", "#9a6b00"), ("bad", "#b3261e"), ("via", "#7b2fbf")):
             tv.tag_configure(tag, foreground=color)
         tv.bind("<Control-v>", lambda e: self.acc_paste())
         tv.bind("<Button-3>", self.acc_context)
@@ -524,27 +540,35 @@
 
     def acc_status(self, a, delay, tested):
         if not tested:
-            return ""
+            return "Chain failed" if self.acc_msg.get(a["id"]) == "Chain failed" else ""
         if delay > 0:
             return "OK (TCP)" if a.get("test_kind") == "tcp" else "OK"
         return self.acc_msg.get(a["id"]) or "Timeout"
 
-    def acc_row(self, a, subs, default):
+    def acc_row(self, a, subs, default, chain_of=None):
         delay, tested = a.get("delay_ms") or 0, bool(a.get("last_test"))
         tag = ("good" if delay < 500 else "mid" if delay < 1500 else "bad") if delay > 0 else ("bad" if tested else "")
         st = self.acc_status(a, delay, tested)
         used = " · Xray" if st and a.get("core_used") == "xray" else ""     # 7.4: کدام هسته
         hcell, _hlvl, hwhy = self.health_cell(a)                    # Y16
         self._health_why[a["id"]] = hwhy
+        group = subs.get(a.get("sub_id")) or a.get("group") or ""
+        hops = (chain_of or {}).get(a["id"])                        # TN1: اکانت حلقه‌ی کدام زنجیره(ها) است
+        if hops:
+            group = (group + " · " if group else "") + fa_text("\u26d3 {0}").format(", ".join(hops))
         row = {"star": "★" if a["id"] == default else "", "name": a["name"], "protocol": a["protocol"],
                "address": a["address"], "port": a["port"], "network": a["network"], "tls": a["tls"],
                "loc": (account_geo(a) or {}).get("cc", "--"),
-               "group": subs.get(a.get("sub_id")) or a.get("group") or "", "delay": delay if delay > 0 else "",
+               "group": group, "delay": delay if delay > 0 else "",
                "ping": (a.get("ping_ms") or "") if (a.get("ping_ms") or 0) > 0 else "",
                "apps": self.acc_apps_text(a["id"]), "health": hcell,
                "speed": a.get("speed_down") or "", "speed_up": a.get("speed_up") or "", "country": " ".join(filter(None, (a.get("country"), a.get("exit_ip")))),
                "isp": a.get("isp") or "", "dns": a.get("dns_info") or "",
                "status": (st if st.startswith("OK") else fa_text(st)) + used}      # V4: «OK» نشانه‌ی سلامت می‌ماند (در FA_UI «OK» = دکمه‌ی تأیید)
+        via = a.get("via_ms") or 0
+        if via > 0:                       # جواب از طریق زنجیره: نشان ⛓ و رنگ جدا
+            row.update(delay=f"\u26d3 {via}", status="OK \u26d3")
+            tag = "via"
         return row, tag
 
     _acc_shown = {}
@@ -553,10 +577,12 @@
         self._health_why = {}                                       # Y16: سلامت اکانت‌ها (IP واقعی را یک‌بار در شروع می‌گیرد)
         self._health_real = self.health_real()
         self._acc_apps = self.acc_apps_map()                       # W2: ستون Programs
+        chain_of = self.chain_membership()                        # TN1: اکانت حلقه‌ی کدام زنجیره است
         with self.tstore.lock:
             subs = {s["id"]: s["name"] for s in self.tstore.data["subs"]}
             default = self.tstore.data.get("default_account")
-            rows = [(a["id"], *self.acc_row(a, subs, default)) for a in self.tstore.accounts]
+            rows = [(a["id"], *self.acc_row(a, subs, default, chain_of)) for a in self.tstore.accounts]
+            rows = self.chain_rows() + rows                        # CH5
         total = len(rows)
         groups = [ui_word("All")] + sorted({r["group"] for _i, r, _t in rows if r["group"]})
         self.acc_group_box["values"] = groups
@@ -571,8 +597,13 @@
         col, rev = self.settings.get("acc_sort") or ["", False]
         if col:
             full = [x for x in rows if x[1].get(col) not in ("", None, "--")]
-            full.sort(key=lambda x: x[1][col] if isinstance(x[1][col], (int, float)) else str(x[1][col]).lower(),
-                      reverse=rev)
+
+            def sort_key(x):
+                v = x[1][col]
+                if col == "delay" and str(v).startswith("\u26d3 "):      # پینگ زنجیره هم عددی مرتب شود
+                    v = int(str(v)[2:])
+                return v if isinstance(v, (int, float)) else str(v).lower()
+            full.sort(key=sort_key, reverse=rev)
             rows = full + [x for x in rows if x[1].get(col) in ("", None, "--")]      # خالی‌ها (و «--» نامعلوم) همیشه آخر      # خالی‌ها همیشه آخر
         tv = self.acc_tree
         order = tuple(i for i, _r, _t in rows)

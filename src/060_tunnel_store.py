@@ -1,3 +1,37 @@
+# ---------- زنجیره (CH1): توابع خالص ----------
+CHAIN_PREFIX = "chain-"
+CHAIN_MIN, CHAIN_MAX = 2, 4
+CHAIN_UDP_PROTOCOLS = ("hysteria2", "tuic", "wireguard")
+
+
+def chain_ref(c):
+    return CHAIN_PREFIX + str(c["id"])
+
+
+def find_chain(data, ref):
+    return next((c for c in data.get("chains") or [] if isinstance(c, dict) and c.get("id") and chain_ref(c) == ref), None)
+
+
+def chain_check(hops, accounts):
+    """hops = لیست id به ترتیب؛ accounts = {id: اکانت}. -> (خطا یا "", [کد هشدار: "slow" | "udp"])"""
+    if not (CHAIN_MIN <= len(hops) <= CHAIN_MAX):
+        return "A chain needs 2 to 4 accounts", []
+    if any(str(h).startswith((CHAIN_PREFIX, "auto-")) or h == "manual" for h in hops):
+        return "Chains and groups cannot be a hop of a chain", []
+    if len(set(hops)) != len(hops):
+        return "An account cannot be used twice in a chain", []
+    if any(h not in accounts for h in hops):
+        return "An account of this chain no longer exists", []
+    if any(accounts[h].get("protocol") == "psiphon" for h in hops[1:]):
+        return "Psiphon can only be the first hop", []
+    if any(accounts[h].get("protocol") == "openvpn" for h in hops):
+        return "OpenVPN accounts cannot be used in a chain", []
+    warns = ["slow"] if len(hops) >= 3 else []
+    if any(accounts[h].get("protocol") in CHAIN_UDP_PROTOCOLS for h in hops[1:]):
+        warns.append("udp")
+    return "", warns
+
+
 class TunnelStore:
     """sm_data\\tunnel.json: اکانت‌ها، سابسکریپشن‌ها، گروه‌ها، روتینگ، تنظیمات هسته. thread-safe (RLock)."""
     VERSION = 1
@@ -11,7 +45,7 @@ class TunnelStore:
     @staticmethod
     def default_data():
         return {"version": TunnelStore.VERSION, "accounts": [], "subs": [], "groups": [], "routing": {},
-                "core": {}, "default_account": "", "settings": {}, "guards": [], "blocked": [], "limits": [], "free_exe": [], "geo_me": {}, "presets": {}}
+                "core": {}, "default_account": "", "settings": {}, "guards": [], "blocked": [], "limits": [], "free_exe": [], "geo_me": {}, "presets": {}, "chains": [], "share_ids": {}}
 
     # --- ذخیره ---
     def load(self):
@@ -40,7 +74,7 @@ class TunnelStore:
         d["accounts"] = accts
         d["subs"] = [TunnelStore._norm_sub(s) for s in d["subs"] if isinstance(s, dict)]
         d["groups"] = [g for g in d["groups"] if isinstance(g, dict)]
-        for k in ("guards", "blocked", "limits", "free_exe"):          # 9N: Guard/Block/Limit؛ X3: free_exe = «آزادِ قطعی» (فایل قدیمی بدون این کلیدها سالم لود می‌شه)
+        for k in ("guards", "blocked", "limits", "free_exe", "chains"):          # 9N: Guard/Block/Limit؛ X3: free_exe = «آزادِ قطعی» (فایل قدیمی بدون این کلیدها سالم لود می‌شه)
             d[k] = [x for x in d[k] if isinstance(x, dict)]
         return d
 
@@ -115,6 +149,38 @@ class TunnelStore:
         with self.lock:
             if self.get_account(aid):
                 self.data["default_account"] = aid
+
+    # --- زنجیره (CH1) ---
+    def _chain_check(self, hops):
+        return chain_check(hops, {a["id"]: a for a in self.accounts})
+
+    def add_chain(self, name, hops):
+        """-> (زنجیره, "") یا (None, خطا)"""
+        with self.lock:
+            err = self._chain_check(list(hops))[0]
+            if err:
+                return None, err
+            c = {"id": uuid.uuid4().hex[:12], "name": str(name or "").strip() or "Chain", "hops": list(hops)}
+            self.data.setdefault("chains", []).append(c)
+            return c, ""
+
+    def edit_chain(self, cid, name, hops):
+        with self.lock:
+            c = next((x for x in self.data.get("chains") or [] if x.get("id") == cid), None)
+            if c is None:
+                return None, "Chain not found"
+            err = self._chain_check(list(hops))[0]
+            if err:
+                return None, err
+            c["name"] = str(name or "").strip() or c.get("name") or "Chain"
+            c["hops"] = list(hops)
+            return c, ""
+
+    def remove_chain(self, cid):
+        with self.lock:
+            old = self.data.get("chains") or []
+            self.data["chains"] = [x for x in old if x.get("id") != cid]
+            return len(old) != len(self.data["chains"])
 
     # --- سابسکریپشن ---
     @staticmethod

@@ -9,7 +9,8 @@
         حداکثر هر 5 دقیقه یک تشخیص مستقیم می‌زند (مسیر مستقیم نبودن = geo_me_path رد می‌کند؛ IP تونل هرگز به‌جای IP واقعی ثبت نمی‌شود).
         هر خطایی (مثلا هسته/Lockdown هنوز ساخته نشده) = «نامشخص»؛ نتیجه هرگز «سالم» نمی‌شود."""
         try:
-            if not self._geo_me_ip and not self._geo_me_busy and time.time() - self._health_geo_ts > 300:
+            if (self.settings.get("geo_me_consent") is True and not self._geo_me_ip and not self._geo_me_busy
+                    and time.time() - self._health_geo_ts > 300):              # GE2: بدون اجازه هیچ درخواستی نمی‌رود
                 with self.tstore.lock:
                     need = any(a.get("exit_ip") for a in self.tstore.accounts)
                 if need:
@@ -68,18 +69,23 @@
         with self.tstore.lock:
             return dict(self.tstore.data.get("geo_me") or {})
 
-    def geo_me_consent(self):
-        """IP واقعی به سرویس بیرونی می‌رود؛ یک بار با تایید کاربر."""
-        if self.settings.get("geo_me_consent"):
+    FA_UI.setdefault("My location", "موقعیت من")
+
+    def geo_me_consent(self, ask=True):
+        """IP واقعی به سرویس بیرونی می‌رود؛ فقط یک بار پرسیده می‌شود و جواب (بله یا نه) می‌ماند.
+        ask=False: هرگز پیام نده (کارهای پس‌زمینه)."""
+        v = self.settings.get("geo_me_consent")
+        if v is True:
             return True
-        self.mini_guard()
-        if not messagebox.askyesno(
-                "My location", fa_text('To find your country/city, one direct request (not through the tunnel) is sent to {0} and that service sees your real IP.\nThe full IP is not saved anywhere; only country/city and a half-hidden IP.\n\nContinue?').format(GEO_HOST),
-                icon="warning", parent=self):
+        if v is False or not ask:
             return False
-        self.settings["geo_me_consent"] = True
+        self.mini_guard()
+        ok = bool(messagebox.askyesno(
+            "My location", fa_text('To find your country/city, one direct request (not through the tunnel) is sent to {0} and that service sees your real IP.\nThe full IP is not saved anywhere; only country/city and a half-hidden IP.\n\nContinue?').format(GEO_HOST),
+            icon="warning", parent=self))
+        self.settings["geo_me_consent"] = ok
         self.save_soon()
-        return True
+        return ok
 
     def geo_me_detect(self, manual=False, force=True, done=None):
         """-> True اگر درخواست شروع شد. manual=True: پیام به کاربر؛ force=False: کش تازه را نگه می‌دارد."""
@@ -87,6 +93,8 @@
         if not ok:
             if manual:
                 messagebox.showinfo("My location", why, parent=self)
+            return False
+        if not self.geo_me_consent(ask=manual):
             return False
         if self._geo_me_busy:
             return False

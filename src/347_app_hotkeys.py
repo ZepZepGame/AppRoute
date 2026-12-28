@@ -81,6 +81,9 @@
         n = (name or "").strip().casefold()
         if not n:
             return None
+        own = next((it for it in self.items if str(it.get("id", "")).casefold() == n), None)
+        if own:                                   # شورتکات دسکتاپِ دریافتی با id (نام ممکن است تکراری باشد)
+            return own
         exact = [it for it in self.items if it["name"].casefold() == n]
         if len(exact) == 1:
             return exact[0]

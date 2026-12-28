@@ -117,7 +117,8 @@
                 return fa_text(", ").join(got) if got else fa_text("No account (rule is off)")
             if sc != "apps":
                 return fa_text(scope_labels[sc])
-            got = [names[i] for i in r.get("apps") or [] if i in names]
+            got = [names[i] if i in names else traffic_app_name(i[4:]) for i in r.get("apps") or []
+                   if i in names or i.startswith("exe:")]                 # TR1
             return fa_text(", ").join(got) if got else fa_text("No program (rule is off)")
 
         def shared_exe(ids):
@@ -174,12 +175,13 @@
 
             def mark(it):
                 return ("\u2611 " if it["id"] in picked else "\u2610 ") + it["name"]
-            for i, it in enumerate(pickable):
+            choices = pickable + [self.exe_item(x[4:]) for x in rule.get("apps") or [] if x.startswith("exe:")]
+            for i, it in enumerate(choices):
                 av.insert("", "end", iid=str(i), values=(mark(it),))
 
             def toggle(row):
                 if row:
-                    it = pickable[int(row)]
+                    it = choices[int(row)]
                     picked.symmetric_difference_update({it["id"]})
                     av.item(row, values=(mark(it),))
             av.bind("<ButtonRelease-1>", lambda e: toggle(av.identify_row(e.y)))
@@ -222,7 +224,7 @@
             def ok():
                 cand = {"type": vt.get(), "value": tx.get("1.0", "end").strip(), "action": va.get(), "note": vn.get(),
                         "scope": by_label.get(vs.get(), "tunneled"),
-                        "apps": [it["id"] for it in pickable if it["id"] in picked],
+                        "apps": [it["id"] for it in choices if it["id"] in picked],
                         "accounts": [a["id"] for a in accounts if a["id"] in picked_acc]}
                 c, e = validate_rule(cand, {s["tag"] for s in work["rule_sets"]})
                 if e:
@@ -608,7 +610,9 @@
 
     def acc_from_file(self):
         path = filedialog.askopenfilename(parent=self)
-        if path:
+        if path and self.share_sniff(path):
+            self.share_import(path)
+        elif path:
             self.acc_imported(lambda: self.tunnel_import_file(path))
 
     def acc_from_v2rayn(self):

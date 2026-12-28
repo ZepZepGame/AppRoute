@@ -69,7 +69,7 @@
             self.run_bg(lambda: self.ipchk_work(port, snap, acc, label, real_ip, real_mask), fin)
 
         # IP واقعی برای مقایسه لازم است؛ اگر هنوز نیست اول تشخیص U30 (فقط وقتی مسیر مستقیم است) و بعد تست
-        if not self._geo_me_ip and not self._geo_me_busy and self.geo_me_path()[0]:
+        if not self._geo_me_ip and not self._geo_me_busy and self.geo_me_path()[0] and self.geo_me_consent():
             if self.geo_me_detect(manual=False, force=True, done=go):
                 self.after(12000, go)                                   # اگر تشخیص شکست خورد، بدون IP واقعی ادامه بده
                 return

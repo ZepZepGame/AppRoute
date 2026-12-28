@@ -46,12 +46,26 @@
             "Login, license and packages": "ورود، مجوز و بسته‌ها",
             "Short list, add your own": "فهرست کوتاه؛ خودت تکمیل کن",
             "(already on for all programs)": "(برای همه‌ی برنامه‌ها روشن است)",
+            "(no effect with Tunnel only / Lockdown)": "(با «فقط تونل» یا «قفل اینترنت» اثر ندارد)",
             "This program cannot be matched by a rule (no exe found).":
                 "برای این برنامه نمی‌شود قانون گذاشت (فایل اجرایی پیدا نشد).",
             "Tunnel only and Lockdown come first: custom rules do not change internet traffic of such programs.":
                 "«فقط تونل» و «قفل اینترنت» مقدم‌اند: قانون دلخواه روی ترافیک اینترنتی این برنامه‌ها اثر ندارد.",
             "No tunnel account for this rule: set a tunnel account for the program or a default account.":
                 "این قانون اکانتی ندارد: برای برنامه اکانت تونل یا یک اکانت پیش‌فرض تعیین کن."}.items():
+        FA_UI.setdefault(_k, _v)
+
+    # ---------- CH: پیام‌های زنجیره (060 و 100) ----------
+    for _k, _v in {
+            "A chain needs 2 to 4 accounts": "زنجیره باید دو تا چهار اکانت داشته باشد",
+            "Chains and groups cannot be a hop of a chain": "زنجیره و گروه نمی‌توانند حلقه‌ی زنجیره باشند",
+            "An account cannot be used twice in a chain": "یک اکانت دو بار در زنجیره نمی‌آید",
+            "An account of this chain no longer exists": "یکی از اکانت‌های این زنجیره دیگر وجود ندارد",
+            "Psiphon can only be the first hop": "سایفون فقط می‌تواند حلقه‌ی اول باشد",
+            "Chain not found": "زنجیره پیدا نشد",
+            "The first hop cannot be used": "حلقه‌ی اول قابل استفاده نیست",
+            "A hop after the first one cannot use the Xray core yet":
+                "حلقه‌ی دوم به بعد هنوز نمی‌تواند با هسته‌ی ایکس‌ری کار کند"}.items():
         FA_UI.setdefault(_k, _v)
 
     # ---------- نوار تب تونل: نام کوتاه هسته + «قانون‌ها»ی تونل کل سیستم ----------
@@ -135,21 +149,86 @@
         v = (self.tstore.data.get("settings") or {}).get("core_pref")
         return v if v in self.CORE_PREFS else "auto"
 
+    # ---------- HS1/HS2: فقط هسته‌های نصب‌شده با نسخه + «Add core...» ----------
+    FA_UI.setdefault("Add core...", "افزودن هسته...")
+    FA_UI.setdefault("All cores are installed", "همه‌ی هسته‌ها نصب هستند")
+    FA_UI.setdefault("Core settings...", "تنظیمات هسته...")
+
+    def core_installed_map(self):
+        """فقط بررسی وجود فایل (سریع؛ هسته اجرا نمی‌شود)."""
+        return {"singbox": os.path.isfile(os.path.join(CORE_DIR, CORE_EXE)),
+                "xray": os.path.isfile(xray_exe_path()),
+                "psiphon": bool(psiphon_available()),
+                "openvpn": bool(self.ovpn_exe())}
+
+    def core_version_text(self, key):
+        try:
+            if key == "singbox":
+                core = getattr(self, "core", None)
+                return core.version() if core is not None else ""
+            xm = getattr(self, "_xray_probe", None)
+            if xm is None:
+                xm = self._xray_probe = XrayManager(log=self.log, cfg=self.core_cfg)
+            return xm.version()
+        except (CoreError, OSError) as e:
+            self.log(f"core: version check failed: {type(e).__name__}")
+            return ""
+
+    def core_pick_fill(self, versions=False):
+        """versions=True فقط هنگام باز شدن فهرست (نسخه‌ها کش می‌شوند)."""
+        box, pref, have = self.core_pick, self.core_pref(), self.core_installed_map()
+        keys, labels = ["auto"], [fa_text("Automatic core")]
+        for key, title in (("singbox", "sing-box"), ("xray", "Xray")):
+            if not have[key] and pref != key:
+                continue
+            label = fa_text(title)
+            if not have[key]:
+                label += " (" + fa_text("not installed") + ")"
+            elif versions:
+                ver = self.core_version_text(key)
+                label += " " + ver if ver else ""
+            keys.append(key)
+            labels.append(label)
+        keys.append("add")
+        labels.append(fa_text("Add core..."))
+        self._core_keys = keys
+        box.configure(values=labels)
+        box.current(keys.index(pref))
+
+    def core_add_menu(self):
+        have, box = self.core_installed_map(), self.core_pick
+        m = tk.Menu(box, tearoff=0)
+        for key, label, cmd in (("singbox", "sing-box", lambda: self.core_dialog(auto_download=True)),
+                                ("xray", "Xray", self.core_dialog),
+                                ("psiphon", "Psiphon", self.psiphon_get_core),
+                                ("openvpn", "OpenVPN", self.ovpn_setup)):
+            if not have[key]:
+                m.add_command(label=label, command=cmd)
+        if m.index("end") is None:
+            m.add_command(label="All cores are installed", state="disabled")
+        m.add_separator()
+        m.add_command(label="Core settings...", command=self.core_dialog)
+        m.tk_popup(box.winfo_rootx(), box.winfo_rooty() + box.winfo_height())
+
     def core_pick_build(self, parent):
-        box = ttk.Combobox(parent, state="readonly", width=10,
-                           values=[fa_text("Automatic core"), fa_text("sing-box"), fa_text("Xray")])
-        box.current(self.CORE_PREFS.index(self.core_pref()))
+        box = ttk.Combobox(parent, state="readonly", width=18)
+        box.configure(postcommand=lambda: self.core_pick_fill(versions=True))
+        self.core_pick = box
+        self.core_pick_fill()
         box.pack(side="left", padx=(0, 6))
         box.bind("<<ComboboxSelected>>", lambda e: self.core_pick_selected())
-        self.core_pick = box
         self.tip(box, fa_text("Which core connects the accounts. An account with its own core setting keeps it."))
 
     def core_pick_selected(self):
-        new, old = self.CORE_PREFS[self.core_pick.current()], self.core_pref()
+        new, old = self._core_keys[self.core_pick.current()], self.core_pref()
+        if new == "add":
+            self.core_pick.current(self._core_keys.index(old))
+            self.after(50, self.core_dialog)            # مستقیم تنظیمات هسته (دکمه‌های دانلود همان‌جاست)؛ بعد از بسته شدن فهرست کومبو
+            return
         if new == old:
             return
         if new == "xray" and not os.path.isfile(xray_exe_path()):
-            self.core_pick.current(self.CORE_PREFS.index(old))
+            self.core_pick_fill()
             messagebox.showwarning("Core", fa_text(XRAY_NEEDED_TEXT), parent=self)
             return
         with self.tstore.lock:
@@ -165,8 +244,8 @@
 
     def core_short_text(self, run):
         box = getattr(self, "core_pick", None)
-        if box is not None and box.current() != self.CORE_PREFS.index(self.core_pref()):
-            box.current(self.CORE_PREFS.index(self.core_pref()))      # بعد از بازیابی پشتیبان
+        if box is not None and self._core_keys[box.current()] != self.core_pref():
+            self.core_pick_fill()                                     # بعد از بازیابی پشتیبان
         if not self.core.installed():
             return fa_text("not installed")
         if not run:
@@ -243,8 +322,25 @@
         with self.tstore.lock:
             return json.loads(json.dumps((self.tstore.data.get("routing") or {}).get("rules") or []))
 
+    @staticmethod
+    def exe_item(path, strict=False):
+        """TR1: آیتم مجازی برای exe خارج از Programs (id = \"exe:<مسیر>\")."""
+        return {"id": "exe:" + path, "name": traffic_app_name(path), "exe_only": path, "tunnel": "off",
+                "strict": strict}
+
+    def tr_rule_items(self):
+        """TR1: ردیف‌های انتخاب‌شده‌ی تب Traffic -> آیتم‌های Programs یا آیتم مجازی."""
+        guarded = {traffic_app_key(g["path"]) for g in self.guards() if g.get("tunnel") not in (None, "", "off")}
+        out, seen = [], set()
+        for k in self.tr_keys():
+            it = self.tr_listed(k) or self.exe_item(k, k in guarded)
+            if it["id"] not in seen:
+                seen.add(it["id"])
+                out.append(it)
+        return out
+
     def quick_pickable(self, it):
-        return bool(self.inst_on(it) or any(self.tunnel_entries(it).values()))
+        return bool(it.get("exe_only") or self.inst_on(it) or any(self.tunnel_entries(it).values()))
 
     def quick_state(self, items, preset):
         """-> (برای همه‌ی items روشن است؟, همین قانون برای کل سیستم هست؟)"""
@@ -295,6 +391,8 @@
                     for v in self.tunnel_entries(it).values() for p in v}
             others = [o["name"] for o in self.items if o["id"] not in ids
                       and mine & {p.lower() for v in self.tunnel_entries(o).values() for p in v}]
+            # TR1: برای بستن، «فقط تونل» مانعی نیست (TR2)
+            added_other = [a for a in added if a != "block"]
             if others and not messagebox.askyesno("Routing rule", fa_text(
                     "These items share the same exe, so the rule also affects them: {0}\nContinue?").format(
                     fa_text(", ").join(others)), parent=self):
@@ -306,7 +404,7 @@
         self.tstore.save()
         self.routing_apply()
         if added:
-            if self.lockdown_on() or any(it.get("strict") for it in ok_items):
+            if added_other and (self.lockdown_on() or any(it.get("strict") for it in ok_items)):
                 messagebox.showinfo("Routing rule", fa_text(
                     "Tunnel only and Lockdown come first: custom rules do not change internet traffic of such programs."),
                     parent=self)
@@ -338,6 +436,11 @@
                 label = fa_text(title)
                 if everywhere:
                     label += " " + fa_text("(already on for all programs)")
-                sub.add_checkbutton(label=label, variable=var, command=pick)
+                state = "normal"                     # TR2: قانون مستقیم روی «فقط تونل» بی‌اثر است (برداشتن تیک آزاد)
+                if (preset["action"] == "direct" and not var.get()
+                        and (self.lockdown_on() or any(it.get("strict") for it in items))):
+                    state = "disabled"
+                    label += " " + fa_text("(no effect with Tunnel only / Lockdown)")
+                sub.add_checkbutton(label=label, variable=var, command=pick, state=state)
         sub.configure(postcommand=fill)      # پر شدن فقط هنگام باز شدن (موقع ساخت منو شاید جدول هنوز نیست)
         return sub

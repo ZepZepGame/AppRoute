@@ -148,6 +148,7 @@ class RtlNative:
     # ---------- ساخت و برداشتن ----------
     def attach(self, w):
         import tkinter.font as tkfont
+        self.root.crash_note(f"rtl attach {w.winfo_class()} {w}")
         self.widget, self.multi = w, w.winfo_class() == "Text"
         self.forward_return = not self.multi or bool(w.bind("<Return>"))
         self.host = w.winfo_id()
@@ -224,6 +225,8 @@ class RtlNative:
 
     def detach(self):
         w, edit, host = self.widget, self.edit, self.host
+        if edit:
+            self.root.crash_note("rtl detach")
         self.widget = self.edit = self.host = None
         self.events.clear()
         if edit and self.u32.IsWindow(edit):

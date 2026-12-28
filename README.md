@@ -55,7 +55,7 @@ Requirements: Windows and Python 3.
 1. `build.bat` joins the files in `src/` (order: `src/parts.txt`) into `shortcut_manager.pyw`.
 2. `build_exe.bat` builds `dist\AppRoute.exe` with PyInstaller.
 
-To bundle the cores, place these official downloads next to `build_exe.bat`: `sing-box-1.14.11-windows-amd64.zip` renamed to `core.zip`, and `Xray-windows-64.zip` (26.12.22) renamed to `xray.zip`.
+To bundle the cores, place these official downloads next to `build_exe.bat`: `sing-box-1.14.11-windows-amd64.zip` renamed to `core.zip`, and `Xray-windows-64.zip` (26.12.22) renamed to `xray.zip`. Psiphon core (optional) is not bundled: when a user adds a Psiphon account, the app offers to download the official pinned exe (sha256 checked) or to pick a file they downloaded. You need your own config file issued by Psiphon.
 
 ### Data and limitations
 
@@ -93,4 +93,4 @@ To bundle the cores, place these official downloads next to `build_exe.bat`: `si
 
 ## Credits and license
 
-AppRoute is MIT licensed (see `LICENSE`). It bundles [sing-box](https://github.com/SagerNet/sing-box/tree/v1.14.11) (GPL-3.0) and [Xray-core](https://github.com/XTLS/Xray-core) (MPL-2.0), both separate projects. Map data: Natural Earth / world-atlas. Flags: flag-icons (MIT).
+AppRoute is MIT licensed (see `LICENSE`). It bundles [sing-box](https://github.com/SagerNet/sing-box/tree/v1.14.11) (GPL-3.0) and [Xray-core](https://github.com/XTLS/Xray-core) (MPL-2.0), both separate projects. The Psiphon core is not bundled; on request the app downloads [psiphon-tunnel-core](https://github.com/Psiphon-Labs/psiphon-tunnel-core/tree/f58f61c2c117bb1ae93b23c4330d6a9cb1c2b109) ([GPL-3.0](https://www.gnu.org/licenses/gpl-3.0.html)), a separate program by Psiphon Inc. Map data: Natural Earth / world-atlas. Flags: flag-icons (MIT).

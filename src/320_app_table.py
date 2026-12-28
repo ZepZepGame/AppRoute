@@ -477,11 +477,12 @@
         if not label:
             return ""
         ref = self.tunnel_ref(it) or ""
-        kind = "manual" if ref == "manual" else ("group" if str(ref).startswith(GROUP_PREFIX) else "account")
+        kind = ("manual" if ref == "manual" else "chain" if str(ref).startswith(CHAIN_PREFIX)        # TN1
+                else "group" if str(ref).startswith(GROUP_PREFIX) else "account")
         if kind in ("manual", "group") or label in ("(group missing)", "(account missing)"):
-            label = state_fa(label)          # Y2: فقط برچسب‌های ثابت (پروکسی دستی، Auto، «پیدا نشد»)؛ نام اکانت‌ها ترجمه نمی‌شود
+            label = state_fa(label)          # Y2: فقط برچسب‌های ثابت (پروکسی دستی، Auto، «پیدا نشد»)؛ نام اکانت‌ها/زنجیره‌ها ترجمه نمی‌شود (قبلا در tunnel_label شده)
         cc = ""
-        if kind != "manual" and self.settings.get("icon_flag", True):
+        if kind not in ("manual", "chain") and self.settings.get("icon_flag", True):       # TN1: زنجیره پرچم ثابت ندارد
             try:
                 if cc_cache is not None and ref in cc_cache:
                     cc = cc_cache[ref]
@@ -491,7 +492,13 @@
                         cc_cache[ref] = cc
             except Exception:
                 cc = ""
-        return tunnel_badge(label, cc, kind)
+        badge = tunnel_badge(label, cc, kind)
+        if kind == "chain":                              # CH9: زنجیره‌ی خراب در ردیف خود برنامه دیده شود
+            c = find_chain(self.tstore.data, ref)
+            n, why = self.chain_break(c) if c else (0, "")
+            if n:
+                return f"\u26d4 {badge} - " + fa_text("Blocked at hop {0}: {1}").format(n, fa_text(why))
+        return badge
 
     def beep(self):
         try:
@@ -575,10 +582,16 @@
             if self.group_marker_hit(e, d["iid"]):
                 self.group_toggle(d["iid"])
                 return None
-            if d.get("was") and self.tree.identify_row(e.y) == d["iid"] and self.col_name_at(e.x) == "name":
+            # CF3: مثل نوار وظیفه؛ تک‌کلیک روی نام/آیکون برنامه‌ی باز = آوردن پنجره‌اش (بدون Ctrl/Shift)
+            front = (self.states.get(d["iid"]) == "running" and not e.state & 0x5
+                     and self.tree.identify_row(e.y) == d["iid"]
+                     and (self.tree.identify_region(e.x, e.y) == "tree" or self.col_name_at(e.x) == "name"))
+            if not front and d.get("was") and self.tree.identify_row(e.y) == d["iid"] and self.col_name_at(e.x) == "name":
                 iid = d["iid"]
                 self.rename_later(iid, lambda: self.edit_cell(iid, "name"))
             self.cell_click(e, d["iid"])
+            if front:
+                self.activate(d["iid"], quiet=True)
             return None
         slot, _ = self.dnd_slot(e.y)
         kids = list(self.tree.get_children())
@@ -682,7 +695,7 @@
         elif col == "notes":
             self.edit_cell(iid, "notes")
 
-    def activate(self, iid):
+    def activate(self, iid, quiet=False):
         """Running -> بیار بالا (Restore اگه مینیمایزه)؛ وگرنه اجرا کن."""
         it = self.get(iid)
         if not it:
@@ -700,6 +713,8 @@
                 ok = bring_to_front(pids)
             except Exception:
                 ok = False
+        if ok and quiet:                                  # CF3: تک‌کلیک بی‌پیام
+            return
         self.flash(fa_text('"{0}" was brought to front').format(it['name']) if ok else
                    fa_text('"{0}": no window found (it may be in the tray or its process was not detected; check the Process field)').format(it['name']))
 
@@ -957,9 +972,11 @@
         if getattr(self, "v_row_nocd", None) is not None:                  # CD1
             sel = self.selected_items()
             self.v_row_nocd.set(bool(sel) and all(i.get("no_cooldown") for i in sel))
-        running = [self.states.get(i["id"]) == "running" for i in self.selected_items()]      # MN3 (0 = Start, 1 = Kill)
+        running = [self.states.get(i["id"]) == "running" for i in self.selected_items()]      # MN3 (0 = Start, 1 = Kill, 2 = Restart)
         self.row_menu.entryconfigure(0, state="disabled" if running and all(running) else "normal")
         self.row_menu.entryconfigure(1, state="normal" if any(running) else "disabled")
+        self.row_menu.entryconfigure(2, state="normal" if any(running) else "disabled")
+        self.cfs_menu_sync()                                             # CF2 (386)
         self.row_menu.tk_popup(x, y)
 
     def copy_field(self, field):

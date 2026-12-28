@@ -298,6 +298,20 @@ def flag_pixels(cc, width):
     return w, h, bytes(out)
 
 
+def vpn_badge_pixels(width):
+    """TN2: نشان عمومی VPN (قفل سفید روی زمینه‌ی آبی) هم‌اندازه‌ی پرچم -> (w, h, BGRA)."""
+    w, h = width, max(6, round(width * 3 / 4))
+    out = bytearray(bytes((232, 115, 26, 255)) * (w * h))
+    for y in range(h):
+        for x in range(w):
+            u, v = (x + 0.5) / w, (y + 0.5) / h
+            body = 0.28 <= u <= 0.72 and 0.48 <= v <= 0.88
+            d = ((u - 0.5) / 0.17) ** 2 + ((v - 0.48) / 0.34) ** 2        # قوس بالای قفل
+            if body or (v < 0.48 and 0.4 <= d <= 1.25):
+                out[(y * w + x) * 4:(y * w + x) * 4 + 4] = b"\xff\xff\xff\xff"
+    return w, h, bytes(out)
+
+
 def compose_icon(base, size, step=0, state="idle", tunnel=False, flag=""):
     """نوار کول‌داون / نقطه‌ی Running / قاب پایان / بج تونل روی آیکون (BGRA)."""
     px = bytearray(base)
@@ -341,6 +355,8 @@ def compose_icon(base, size, step=0, state="idle", tunnel=False, flag=""):
     if tunnel:
         dot(size - rad - 2, rad + 1, max(2, rad * 3 // 4), (26, 115, 232))
     fp = flag_pixels(flag, max(8, size * 2 // 5)) if flag else None
+    if tunnel and not fp:                                    # TN2: کشور نامعلوم هم واضح «تونل‌شده»
+        fp = vpn_badge_pixels(max(8, size * 2 // 5))
     if fp:                                                   # پرچم کشورِ تونل: گوشه‌ی بالا-چپ با قاب سفید
         fw, fh, fpx = fp
         ox, oy = 1, 1

@@ -151,7 +151,7 @@
         """-> (لیست اکانت، لیست رتبه). اکانت‌های تست‌شده‌ی زنده (delay>0) که سلامتشان bad نیست؛
         ok/unknown (رتبه 0) جلوتر از warn (رتبه 1)، بعد کمترین delay."""
         with self.tstore.lock:
-            accts = [a for a in self.tstore.accounts if (a.get("delay_ms") or 0) > 0]
+            accts = [a for a in self.tstore.accounts if (a.get("delay_ms") or 0) > 0]      # VG6b: VPN Gate هم
         rank = {"ok": 0, "unknown": 0, "warn": 1}
         out = []
         for a in accts:

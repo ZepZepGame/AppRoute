@@ -69,18 +69,28 @@ def find_group(data, ref):
 GROUP_POOL_MAX = 100
 
 
+def ovpn_cap(data, members, alive_only=False):
+    """سقف VG7: فقط سریع‌ترین سرورهای openvpn تا سقف در گروه می‌مانند."""
+    def ms(a):
+        return a.get("delay_ms") or 0
+    ov = [a for a in members if a.get("protocol") == "openvpn" and (ms(a) > 0 or not alive_only)]
+    ov.sort(key=lambda a: (ms(a) <= 0, ms(a)))
+    keep = {a["id"] for a in ov[:ovpn_limit(data)]}
+    return [a for a in members if a.get("protocol") != "openvpn" or a["id"] in keep]
+
+
 def group_members(data, g):
     """members (لیست id) اگه پر باشه؛ وگرنه source (اسم ساب/گروه)؛ source خالی = همه‌ی اکانت‌ها."""
     accts = data.get("accounts") or []
     ids = g.get("members") or []
     if ids:
         ids = set(ids)
-        return [a for a in accts if a["id"] in ids]
+        return ovpn_cap(data, [a for a in accts if a["id"] in ids])
     src = g.get("source") or ""
     if not src:
-        return list(accts)
+        return ovpn_cap(data, accts, alive_only=True)     # VG6b: «همه» سرورهای VPN Gate تست‌شده و سالم را هم دارد
     subs = {s["id"]: s["name"] for s in data.get("subs") or []}
-    return [a for a in accts if (subs.get(a.get("sub_id")) or a.get("group") or "") == src]
+    return ovpn_cap(data, [a for a in accts if (subs.get(a.get("sub_id")) or a.get("group") or "") == src])
 
 
 def group_mode(g):
@@ -218,6 +228,14 @@ def account_to_outbound(a, tag=None):
         o["tag"] = tag
         return o, ("endpoint" if o["type"] == "wireguard" else "outbound")
     p = a["protocol"]
+    if p == "openvpn":                      # OV3: کلاینت داخلی sing-box
+        conf = a["extra"].get("ovpn")
+        if not conf:
+            raise UnsupportedAccount(fa_text("The OpenVPN config is missing"))
+        try:
+            return ovpn_endpoint(conf, tag), "endpoint"
+        except (ValueError, KeyError, TypeError) as e:
+            raise UnsupportedAccount(str(e))
     if not a["address"] or not (0 < a["port"] < 65536):
         raise UnsupportedAccount(fa_text('Invalid address/port'))
     o = {"type": p, "tag": tag, "server": a["address"], "server_port": a["port"]}

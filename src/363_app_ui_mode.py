@@ -139,23 +139,32 @@
 
         m.add_command(label="Start", command=self.start_selected)          # خاکستری شدن: row_menu_popup (MN3)
         m.add_command(label="Kill", command=self.kill_selected)
+        m.add_command(label="Restart", command=self.restart_selected)
         m.add_separator()
         m.add_command(label="VPN / Direct", command=self.route_toggle, **pic("direct16"))   # N13 (373)
         m.add_cascade(label="Tunnel", menu=self.tunnel_sub, **pic("vpn16"))
+        for _k, _v in (("Folders", "پوشه‌ها"), ("Network tools", "ابزار شبکه"),
+                       ("Move to main screen", "آوردن به مانیتور اصلی"),
+                       ("Always open on main screen", "همیشه روی مانیتور اصلی باز شود")):
+            FA_UI.setdefault(_k, _v)
+        net = group("Network tools", [])
         if adv:                                                                     # قانون‌های آماده برای همین برنامه (374)
-            quick = self.quick_menu(m, self.selected_items)
+            quick = self.quick_menu(net, self.selected_items)
             self._row_subs.append(quick)
-            m.add_cascade(label="Ready rules for this program", menu=quick)
-        m.add_command(label="This app's IP", command=self.ip_check_selected)        # Y12 (369)
-        FA_UI.setdefault("Move to main screen", "آوردن به مانیتور اصلی")
-        FA_UI.setdefault("Always open on main screen", "همیشه روی مانیتور اصلی باز شود")
-        self.v_main_screen = tk.BooleanVar(value=bool(self.settings.get("open_on_primary")))
-        m.add_command(label="Move to main screen", command=self.main_screen_selected)
-        m.add_checkbutton(label="Always open on main screen", variable=self.v_main_screen, command=self.main_screen_toggle)
+            net.add_cascade(label="Ready rules for this program", menu=quick)
+        net.add_command(label="This app's IP", command=self.ip_check_selected)      # Y12 (369)
         m.add_separator()
-        m.add_command(label="Edit...", command=self.edit_item)
-        m.add_command(label="Delete", command=self.delete_item)
-        m.add_separator()
+        group("Folders", [("Open program folder", lambda: self.open_folders(self.program_folder)),
+                          ("Open data folder", lambda: self.open_folders(self.data_folder))])
+        claude = tk.Menu(m, tearoff=0)          # CF2 (386): زیرمنوی فقط-Claude؛ cfs_menu_sync آن را در منو می‌گذارد
+        claude.add_command(label="Claude file access...", command=self.cfs_dialog)
+        claude.add_command(label="Claude extensions and MCP...", command=self.cfx_dialog)
+        modes = tk.Menu(claude, tearoff=0)
+        modes.configure(postcommand=lambda: self.cfx_fill_modes(modes))      # فهرست تازه‌ی حالت‌ها (CF5)
+        claude.add_cascade(label="Claude modes", menu=modes)
+        claude.add_command(label="Copy these settings to other accounts...", command=self.cfc_copy)    # CF6 (386)
+        self._row_subs.append(claude)
+        self._cfs_sub, self._cfs_index = claude, None
         timers = group("Timers", [("Reset timers", self.reset_cooldown),
                          ("Mark as closed / Start cooldown now", self.mark_closed_selected),
                          ("Set running time...", lambda: self.ask_timer("run")),
@@ -165,15 +174,24 @@
         more = group("More", [("Duplicate", self.duplicate_item), ("Tags...", self.edit_tags),
                        ("Bulk edit...", self.bulk_dialog), ("Auto run...", self.auto_dialog), (None, None),
                        ("Copy name", lambda: self.copy_field("name")),
-                       ("Copy target", lambda: self.copy_field("target")),
-                       ("Open file location", self.open_location)])
+                       ("Copy target", lambda: self.copy_field("target")), (None, None),
+                       ("Move to main screen", self.main_screen_selected)])
+        self.v_main_screen = tk.BooleanVar(value=bool(self.settings.get("open_on_primary")))
+        more.add_checkbutton(label="Always open on main screen", variable=self.v_main_screen,
+                             command=self.main_screen_toggle)
         dsk = tk.Menu(more, tearoff=0)                                        # MN4
         dsk.add_command(label="Start this program", command=lambda: self.hk_desktop_selected("start"))
         dsk.add_command(label="Kill this program", command=lambda: self.hk_desktop_selected("kill"))
         more.add_cascade(label="Create desktop shortcut", menu=dsk)
         if adv:
-            group("Advanced tools", [("Edit special...", self.edit_special),            # MN2
-                                     ("Verify tunnel", self.verify_tunnel), ("Advanced...", self.adv_dialog)])
+            tools = tk.Menu(more, tearoff=0)                                   # MN2
+            for lbl, cmd in (("Edit special...", self.edit_special), ("Verify tunnel", self.verify_tunnel),
+                             ("Advanced...", self.adv_dialog)):
+                tools.add_command(label=lbl, command=cmd)
+            more.add_cascade(label="Advanced tools", menu=tools)
+        m.add_separator()
+        m.add_command(label="Edit...", command=self.edit_item)
+        m.add_command(label="Delete", command=self.delete_item)
 
     def fill_empty_menu(self):
         m = self.empty_menu

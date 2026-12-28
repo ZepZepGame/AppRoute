@@ -212,7 +212,7 @@
 
     FA_UI.setdefault(" · not tested (test core restarted) {0}", " · تست‌نشده (هسته‌ی تست دوباره راه افتاد) {0}")
 
-    def test_core_ready(self, keep=False):
+    def test_core_ready(self, keep=False, extra_chains=None):
         """thread پس‌زمینه: هسته‌ی جداگانه‌ی تست (کانفیگ test: همه‌ی اکانت‌ها، بدون TUN/Admin) رو بالا میاره.
         -> (tags {id: tag}, skipped {id: علت}, ClashApi). هسته‌ی زنده‌ی تونل دست‌نخورده می‌مونه."""
         if self.tcore is None:
@@ -221,7 +221,10 @@
         with tc.op_lock:
             def build(sess):
                 with self.tstore.lock:
-                    return build_singbox_config(self.tstore.data, "test", sess, None, {"cfg_dir": CFG_DIR, "log_level": "warn"})
+                    data = self.tstore.data
+                    if extra_chains:                    # زنجیره‌های موقت «تست از طریق زنجیره»؛ ذخیره نمی‌شوند
+                        data = dict(data, chains=list(data.get("chains") or []) + list(extra_chains))
+                    return build_singbox_config(data, "test", sess, None, {"cfg_dir": CFG_DIR, "log_level": "warn"})
             sess = tc.session if (tc.running() and tc.session) else tc.new_session()
             cfg, info = build(sess)
             key = json.dumps(cfg, sort_keys=True)

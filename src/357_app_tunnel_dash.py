@@ -83,9 +83,17 @@
     def tdash_account(self):
         """اکانتی که داشبورد نشان می‌دهد: مقصد System tunnel، وگرنه اکانت پیش‌فرض؛ گروه = بهترین delay. None = نامشخص/Manual."""
         data = self.tstore.data
-        ref = (self.tunnel_all_ref() if self.tunnel_all_on() else "") or data.get("default_account") or ""
+        ref = (self.tunnel_all_ref() if self.tunnel_all_on() else "") or next(
+            (r for r in self.tunnel_live.values() if str(r).startswith(CHAIN_PREFIX)), "") or data.get("default_account") or ""
         if not ref or ref in ("manual", "none"):
             return None
+        if str(ref).startswith(CHAIN_PREFIX):                  # زنجیره: پرچم و پروتکل حلقه‌ی خروجی، نام و delay خود زنجیره
+            c = find_chain(data, ref)
+            last = self.tstore.get_account(c["hops"][-1]) if c and c.get("hops") else None
+            if not last:
+                return None
+            ms = getattr(self, "_chain_ms", {}).get(ref, c.get("delay_ms") or 0)
+            return dict(last, name=c.get("name") or "Chain", delay_ms=ms)
         if str(ref).startswith(GROUP_PREFIX):
             g = find_group(data, ref)
             ok = [a for a in (group_members(data, g) if g else []) if (a.get("delay_ms") or 0) > 0]

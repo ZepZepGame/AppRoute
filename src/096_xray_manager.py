@@ -51,7 +51,7 @@ class XrayManager(CoreManager):
         elif fetch_digest:                              # فایل رسمی .dgst کنار هر zip
             try:
                 req = urllib.request.Request(self._mirror(raw + ".dgst"), headers={"User-Agent": "AppRoute"})
-                with urllib.request.urlopen(req, timeout=15) as r:
+                with dl_open(req, 15) as r:
                     m = re.search(r"SHA2-256=\s*([0-9a-fA-F]{64})", r.read(100000).decode("utf-8", "replace"))
                 if m:
                     info["sha256"], info["sha256_source"] = m.group(1).lower(), "dgst"

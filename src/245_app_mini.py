@@ -237,6 +237,9 @@
                                           height=int((108 if vertical else 36) * scale), bg=th["bg"], highlightthickness=0, bd=0)
         cv._scale, self._mini_net_sig = scale, None
         cv.bind("<Configure>", lambda e: self.mini_net_draw())
+        cv.configure(cursor="hand2")
+        # کلیک (نه درگِ نوار) = تست اکانت فعال؛ این bind قبل از mini_wd_release اجرا می‌شود
+        cv.bind("<ButtonRelease-1>", lambda e: None if (getattr(self, "_mini_wd", None) or {}).get("on") else self.active_retest(True))
         cv.pack(side=side, fill=fill, padx=0 if vertical else 6)
         # U27: نشانگر اتصال (شکل+رنگ) کنار نمایشگر ترافیک. خود Canvas است (بدون Label زیرین که روی تصویر رسم شود)
         csize = int(round(44 * max(1.0, bar.winfo_fpixels("1i") / 96.0)))      # U8: دو برابر

@@ -54,42 +54,66 @@
         dlg.transient(self)
         frm = ttk.Frame(dlg, padding=12)
         frm.pack(fill="both", expand=True)
-        frm.columnconfigure(1, weight=1)
+        frm.columnconfigure(0, weight=1)
         cancel = threading.Event()
         prog = {"text": ""}
         busy = [False]
-        info_lbl = ttk.Label(frm, wraplength=560, justify="left")
-        info_lbl.grid(row=0, column=0, columnspan=2, sticky="w")
+        for en, fa in (("Main core: {0}", "هسته‌ی اصلی: {0}"), ("Second core: {0}", "هسته‌ی دوم: {0}"),
+                       ("Psiphon core: {0}", "هسته‌ی سایفون: {0}"), ("OpenVPN core: {0}", "هسته‌ی اوپن‌وی‌پی‌ان: {0}"),
+                       ("installed", "نصب است"), ("not installed", "نصب نیست"), ("Download", "دانلود"),
+                       ("Choose file...", "انتخاب فایل..."), ("Cancel download", "لغو دانلود"),
+                       ("Allow other devices on the local network (no password)",
+                        "اجازه به دستگاه‌های دیگر شبکه‌ی محلی (بدون رمز)"),
+                       ("Turn the core off when it is not needed", "وقتی لازم نیست هسته خاموش شود"),
+                       ("Keep the traffic monitor on while programs run", "تا وقتی برنامه‌ها اجرا هستند پایش ترافیک روشن بماند"),
+                       ("Restart the core after a crash", "اگر هسته بسته شد دوباره اجرا شود"),
+                       ("Downloading...", "در حال دانلود...")):
+            FA_UI.setdefault(en, fa)
+            FA_REV.setdefault(FA_UI[en], en)
         status = ttk.Label(frm, wraplength=560, justify="left", foreground="#666666")
-
-        def show_info():
-            info_lbl.config(text=fa_text('Path: {0}\nInstalled: {1}    Tested version: {2}').format(self.core.exe_path(), self.core.version(True) or fa_text('— (not installed)'), CORE_PINNED_VERSION))
-        show_info()
+        # تنظیمات فنی در پنل نمایش داده نمی‌شوند؛ مقدار ذخیره‌شده‌شان دست نمی‌خورد.
         names = ("mirror", "log_level", "tun_stack", "tun_mtu", "mixed_port", "clash_port", "ks_mode", "max_restarts")
         vs = {k: tk.StringVar(value=str(v[k])) for k in names}
-        flags = (("tun_strict_route", "TUN strict_route"), ("tun_ipv6", "TUN IPv6"),
-                 ("allow_lan", fa_text('Allow LAN (mixed port on 0.0.0.0 without password!)')),
-                 ("stop_idle", "Stop core when idle"),
-                 ("traffic_monitor", fa_text('Monitor traffic (keep the core on while a program is Running; for the Traffic tab)')),
-                 ("auto_restart", "Auto-restart after crash"))
-        vs.update({k: tk.BooleanVar(value=bool(v[k])) for k, _t in flags})
+        flags = (("allow_lan", "Allow other devices on the local network (no password)"),
+                 ("stop_idle", "Turn the core off when it is not needed"),
+                 ("traffic_monitor", "Keep the traffic monitor on while programs run"),
+                 ("auto_restart", "Restart the core after a crash"))
+        vs.update({k: tk.BooleanVar(value=bool(v[k]))
+                   for k in ("tun_strict_route", "tun_ipv6") + tuple(k for k, _t in flags)})
 
-        def task(fn, then):
-            """کار آهسته توی thread؛ نتیجه روی thread اصلی."""
+        def core_row(row, buttons):
+            lbl = ttk.Label(frm)
+            lbl.grid(row=row, column=0, sticky="w", padx=(0, 10), pady=3)
+            bf = ttk.Frame(frm)
+            bf.grid(row=row, column=1, sticky="e", pady=3)
+            for text, cmd in buttons:
+                ttk.Button(bf, text=text, command=lambda c=cmd: None if busy[0] else c()).pack(side="left", padx=(4, 0))
+            return lbl
+
+        def show_info():
+            info_lbl.config(text=fa_text('Main core: {0}').format(self.core.version(True) or fa_text('not installed')))
+
+        def task(fn, then, net=False):
+            """کار آهسته توی thread؛ نتیجه روی thread اصلی. net = دانلود (از مسیر «دانلود از»)."""
             busy[0] = True
             cancel.clear()
 
             def done(ok, res):
                 busy[0] = False
                 prog["text"] = ""
+                if net:
+                    self.after(10000, self.tcore_idle_check)
                 if not dlg.winfo_exists():
                     return
                 if not ok:
                     status.config(text=str(res))
                     self.log(f"core update failed: {res}")
+                    if net and not cancel.is_set() and self.dl_net_error(res) and self.dl_offer(dlg):
+                        show_via()
+                        task(fn, then, True)
                 else:
                     then(res)
-            self.run_bg(fn, done)
+            self.run_bg((lambda: self.dl_run(fn)) if net else fn, done)
 
         def install(path):
             if self.core.running():
@@ -123,51 +147,16 @@
                     status.config(text="")
                     return
                 task(lambda: self.core.download(info, confirmed=True, progress=progress, cancel=cancel),
-                     lambda res: install(res[0]))
-            task(lambda: self.core.release_info(version or CORE_PINNED_VERSION), confirm)
-
-        def latest():
-            status.config(text=fa_text('Checking...'))
-
-            def then(ver):
-                if ver == self.core.version():
-                    status.config(text=fa_text('The latest version ({0}) is installed.').format(ver))
-                else:
-                    fetch(ver)
-            task(self.core.latest_version, then)
+                     lambda res: install(res[0]), True)
+            task(lambda: self.core.release_info(version or CORE_PINNED_VERSION), confirm, True)
 
         def manual():
             path = filedialog.askopenfilename(parent=dlg, filetypes=[("sing-box zip/exe", "*.zip *.exe"), ("All", "*.*")])
             if path:
                 install(path)
 
-        bf = ttk.Frame(frm)
-        bf.grid(row=1, column=0, columnspan=2, sticky="w", pady=6)
-        for text, cmd in (("Download tested", fetch), ("Check latest", latest), ("Select zip/exe...", manual),
-                          ("Cancel download", cancel.set)):
-            ttk.Button(bf, text=text, command=lambda c=cmd: None if busy[0] and c != cancel.set else c()).pack(
-                side="left", padx=(0, 4))
-        status.grid(row=2, column=0, columnspan=2, sticky="w")
-        rows = (("mirror", "Download mirror", None), ("log_level", "Log level", LOG_LEVELS),
-                ("tun_stack", "TUN stack", TUN_STACKS), ("tun_mtu", "TUN MTU", None),
-                ("mixed_port", "Mixed port (0 = random)", None), ("clash_port", "Clash API port (0 = random)", None),
-                ("ks_mode", "Kill-switch mode (block / kill)", ("block", "kill")),
-                ("max_restarts", "Max restarts (per 5 min)", None))
-        r = 3
-        for key, title, values in rows:
-            ttk.Label(frm, text=title).grid(row=r, column=0, sticky="w", padx=(0, 10), pady=2)
-            if values:
-                w = ttk.Combobox(frm, textvariable=vs[key], values=values, state="readonly", width=14)
-            else:
-                w = ttk.Entry(frm, textvariable=vs[key], width=46 if key == "mirror" else 16)
-            w.grid(row=r, column=1, sticky="ew" if key == "mirror" else "w", pady=2)
-            self.help_attach(w, "set:killswitch" if key == "ks_mode" else "")                 # Y10
-            r += 1
-        for key, title in flags:
-            cbf = ttk.Checkbutton(frm, text=title, variable=vs[key])
-            cbf.grid(row=r, column=0, columnspan=2, sticky="w")
-            self.help_attach(cbf, {"tun_strict_route": "set:strict", "allow_lan": "set:lan", "stop_idle": "set:stopidle"}.get(key, ""))   # Y10
-            r += 1
+        info_lbl = core_row(0, (("Download", fetch), ("Choose file...", manual)))
+        show_info()
 
         def close():
             cancel.set()
@@ -189,16 +178,9 @@
 
         # فاز XR: هسته‌ی دوم (Xray)
         xm = XrayManager(log=self.log, cfg=self.core_cfg)
-        xf = ttk.Frame(frm)
-        xf.grid(row=r, column=0, columnspan=2, sticky="w", pady=(10, 0))
-        r += 1
-        xlbl = ttk.Label(xf, wraplength=560, justify="left")
-        xlbl.pack(anchor="w")
 
         def xray_info():
-            xlbl.config(text=fa_text('Xray core: {0}    Tested version: {1}').format(
-                xm.version(True) or fa_text('— (not installed)'), XRAY_PINNED_VERSION))
-        xray_info()
+            xlbl.config(text=fa_text('Second core: {0}').format(xm.version(True) or fa_text('not installed')))
 
         def xray_install(path):
             if self.core.running():
@@ -228,18 +210,64 @@
                     status.config(text="")
                     return
                 task(lambda: xm.download(info, confirmed=True, progress=progress, cancel=cancel),
-                     lambda res: xray_install(res[0]))
-            task(xm.release_info, confirm)
+                     lambda res: xray_install(res[0]), True)
+            task(xm.release_info, confirm, True)
 
         def xray_manual():
             path = filedialog.askopenfilename(parent=dlg, filetypes=[("Xray zip/exe", "*.zip *.exe"), ("All", "*.*")])
             if path:
                 xray_install(path)
 
-        xb = ttk.Frame(xf)
-        xb.pack(anchor="w", pady=(4, 0))
-        for text, cmd in (("Download Xray", xray_fetch), ("Select Xray zip/exe...", xray_manual)):
-            ttk.Button(xb, text=text, command=lambda c=cmd: None if busy[0] else c()).pack(side="left", padx=(0, 4))
+        xlbl = core_row(1, (("Download", xray_fetch), ("Choose file...", xray_manual)))
+        xray_info()
+
+        def psiphon_info():
+            plbl.config(text=fa_text('Psiphon core: {0}').format(
+                fa_text('installed' if psiphon_available() else 'not installed')))
+
+        def psiphon_task(fn, net=False):
+            status.config(text=fa_text('Downloading...'))
+
+            def then(_res):
+                status.config(text=fa_text('installed'))
+                psiphon_info()
+            task(fn, then, net)
+
+        def psiphon_manual():
+            path = filedialog.askopenfilename(parent=dlg, filetypes=[("exe", "*.exe"), ("All", "*.*")])
+            if path:
+                psiphon_task(lambda: psiphon_from_file(path))
+
+        plbl = core_row(2, (("Download", lambda: psiphon_task(psiphon_download, True)), ("Choose file...", psiphon_manual)))
+        psiphon_info()
+
+        # DL1: مسیر دانلود هسته‌ها (مستقیم / خودکار / اکانت)؛ با انتخاب ذخیره می‌شود
+        choices = self.dl_choices()
+        vf = ttk.Frame(frm)
+        vf.grid(row=4, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        ttk.Label(vf, text=fa_text("Download through")).pack(side="left", padx=(0, 8))
+        via_box = ttk.Combobox(vf, state="readonly", width=34, values=list(choices))
+        via_box.pack(side="left")
+
+        def show_via():
+            cur = self.settings.get("dl_via", "direct")
+            via_box.set(next((t for t, x in choices.items() if x == cur), next(iter(choices))))
+
+        def pick_via(_e=None):
+            self.settings["dl_via"] = choices.get(via_box.get(), "direct")
+            self.save_soon()
+        via_box.bind("<<ComboboxSelected>>", pick_via)
+        show_via()
+
+        status.grid(row=5, column=0, sticky="w", pady=(6, 0))
+        stop_btn = ttk.Button(frm, text="Cancel download", command=cancel.set)
+        stop_btn.grid(row=5, column=1, sticky="e", pady=(6, 0))
+        r = 6
+        for key, title in flags:
+            cbf = ttk.Checkbutton(frm, text=title, variable=vs[key])
+            cbf.grid(row=r, column=0, columnspan=2, sticky="w", pady=1)
+            self.help_attach(cbf, {"allow_lan": "set:lan", "stop_idle": "set:stopidle"}.get(key, ""))   # Y10
+            r += 1
 
         end = ttk.Frame(frm)
         end.grid(row=r, column=0, columnspan=2, sticky="e", pady=(10, 0))
@@ -252,7 +280,8 @@
             if dlg.winfo_exists():
                 if prog["text"]:
                     status.config(text=prog["text"])
-                dlg.after(200, tick)
+                stop_btn.state(["!disabled"] if busy[0] else ["disabled"])
+                dlg.after(500, tick)
         tick()
         self._center(dlg, 600)
         dlg.grab_set()

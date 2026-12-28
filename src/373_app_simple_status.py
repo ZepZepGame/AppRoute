@@ -15,7 +15,8 @@
 
     def status_line_build(self, parent):
         # MN7: متن وضعیت در ردیف تب‌ها کنار نشانگر اتصال است (ردیف جدا ندارد)
-        self.status_lbl = ttk.Label(self.nb, text=fa_text('Checking the connection...'), justify="right")
+        self.status_lbl = ttk.Label(self.nb, text=fa_text('Checking the connection...'), justify="right", cursor="hand2")
+        self.status_lbl.bind("<Button-1>", lambda e: self.active_retest(False))    # متن و پرچم: کلیک = تست اکانت فعال
         self.status_fix = ttk.Button(self.nb, text="Fix it", command=self.fix_dialog)    # فقط هنگام مشکل place می‌شود
         self._status_bad = False
 
@@ -46,7 +47,9 @@
             if bad:
                 text = st["msg"]
             elif st["state"] == "ok" and self.core.running():
-                text = fa_text("Connected, {n} programs go through the VPN").format(n=n)
+                live = sum(1 for it in self.items                     # ST1: فقط برنامه‌های در حال اجرا
+                           if self.states.get(it["id"]) == "running" and self.tunnel_ref(it))
+                text = fa_text("Connected, {n} programs go through the VPN").format(n=live)
             else:
                 text = fa_text("VPN is not connected; {n} programs are set to use it").format(n=n)
             lbl.configure(text=text, foreground=self.CONN_STYLE[st["state"]][1])

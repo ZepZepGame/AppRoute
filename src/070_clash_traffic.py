@@ -51,7 +51,25 @@ def sha256_file(path):
     return h.hexdigest()
 
 
+def native_arch():
+    """معماری خود ویندوز، نه پروسه (مثلا Python x64 روی ARM64). "" = نامعلوم."""
+    if not IS_WIN:
+        return ""
+    try:
+        k = ctypes.WinDLL("kernel32")
+        k.GetCurrentProcess.restype = ctypes.c_void_p
+        k.IsWow64Process2.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+        proc, native = ctypes.c_ushort(), ctypes.c_ushort()
+        if k.IsWow64Process2(k.GetCurrentProcess(), ctypes.byref(proc), ctypes.byref(native)):
+            return {0xAA64: "arm64", 0x8664: "amd64", 0x14C: "386"}.get(native.value, "")
+    except (OSError, AttributeError):
+        pass
+    return ""
+
+
 def core_arch():
+    if native_arch():
+        return native_arch()
     m = (os.environ.get("PROCESSOR_ARCHITEW6432") or os.environ.get("PROCESSOR_ARCHITECTURE") or platform.machine()).lower()
     if m in ("arm64", "aarch64"):
         return "arm64"

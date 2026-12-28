@@ -247,11 +247,11 @@
         self.run_bg(lambda: self.tunnel_verify_run(snap), done)
 
     # ---------- kill-switch (6.6) ----------
-    def killswitch_engage(self, crash=True):
+    def killswitch_engage(self, crash=True, only=None):
         """هسته مرده/داره ری‌استارت می‌شه: برنامه‌های تونل‌شده‌ی در حال اجرا بلاک می‌شن (لوکال آزاد)."""
         if not IS_WIN:
             return
-        for iid in list(self.tunnel_live):
+        for iid in list(only or self.tunnel_live):
             it = self.get(iid)
             if not it or self.states.get(iid) != "running" or self.inst_on(it):    # U19: قانون مسیر exe کل مرورگر را می‌بندد
                 continue
@@ -398,7 +398,7 @@
             self.tunnel_drop(iid)
             self.refresh_title()
             self.log(f"START-FAIL {it['name']!r}: {e}")
-            if not default_fb:
+            if not default_fb or (not auto and getattr(self, "_pf_failed", False)):   # بعد از چهار تست ناموفق: از کاربر پرسیده شود
                 if auto:
                     fail("Proxy", fa_text('{0}\n\nThe program was not started (because the proxy is required).').format(e))
                 else:
@@ -767,6 +767,15 @@
         for it in self.selected_items():
             if self.confirm_shared_kill(it):
                 self.kill(it["id"])
+
+    FA_UI.setdefault("Restart", "ری‌استارت")
+
+    def restart_selected(self):
+        """بستن (بدون کول‌داون) و اجرای دوباره‌ی برنامه‌های بازِ انتخاب‌شده."""
+        for it in self.selected_items():
+            if self.states.get(it["id"]) == "running" and self.confirm_shared_kill(it):
+                if self.kill(it["id"], cooldown=False):
+                    self.after(800, self.start, it["id"])
 
     def toggle_selected(self):
         it = self.selected()

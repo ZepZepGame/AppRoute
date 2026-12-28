@@ -106,21 +106,31 @@
             if txt is not None:
                 txt.tag_configure("warn", foreground=c["mid"])
                 txt.tag_configure("error", foreground=c["bad"])
-            # جدول‌ها: نقطه‌ی رنگی در ستون اول؛ متن ردیف همان رنگ عادی تم
+            # جدول‌ها: کل ردیف رنگی (متن + زمینه‌ی ملایم)؛ جدول اکانت‌ها نقطه‌ی رنگی هم دارد
             k = max(1.0, self.winfo_fpixels("1i") / 96.0)
             dots = self.__dict__.setdefault("_dot_imgs", {})
+            tint = 0.20 if pal["mode"] == "dark" else 0.12
             for name, tags in (("acc_tree", (("good", "good"), ("mid", "mid"), ("bad", "bad"))),
-                               ("tr_tree", (("Guarded", "good"), ("Direct", "mid"), ("Blocked", "bad")))):
+                               ("tr_tree", (("Guarded", "good"), ("Direct", "mid"), ("Free", "mid"), ("Blocked", "bad")))):
                 tv = getattr(self, name, None)
                 if tv is None:
                     continue
-                tv.configure(show="tree headings")
-                tv.column("#0", width=int(40 * k), minwidth=int(40 * k), stretch=False)
+                if name == "acc_tree":                  # در ترافیک ستون #0 نام برنامه است و نباید باریک شود
+                    tv.configure(show="tree headings")
+                    tv.column("#0", width=int(40 * k), minwidth=int(40 * k), stretch=False)
                 for tag, level in tags:
-                    img = dots.get(c[level])
+                    if name == "acc_tree":
+                        img = dots.get(c[level])
+                        if img is None:
+                            img = dots[c[level]] = self.dot_image(c[level], int(round(10 * k)))
+                        tv.tag_configure(tag, image=img)
+                    tv.tag_configure(tag, foreground=c[level], background=mix(pal["surface"], c[level], tint))
+                if name == "acc_tree":                  # تست از طریق زنجیره: بنفش، جدا از سبز/زرد/قرمز
+                    vc = "#c39bff" if pal["mode"] == "dark" else "#7b2fbf"
+                    img = dots.get(vc)
                     if img is None:
-                        img = dots[c[level]] = self.dot_image(c[level], int(round(10 * k)))
-                    tv.tag_configure(tag, image=img, foreground="")
+                        img = dots[vc] = self.dot_image(vc, int(round(10 * k)))
+                    tv.tag_configure("via", image=img, foreground=vc, background=mix(pal["surface"], vc, tint))
         except tk.TclError as e:
             self.log(f"level tags: {type(e).__name__}")
 
@@ -467,6 +477,7 @@
                 return
         except tk.TclError:
             return
+        self.dialog_place(w)                        # WP2
         self.theme_dwm(w)
         self.button_icons(w)                        # UI3-4
         self.dialog_button_gap(w)
@@ -481,6 +492,27 @@
         except (tk.TclError, ValueError):
             return
         self.fx.run(("map", str(w)), 140, lambda t: w.attributes("-alpha", 1.0 if t >= 1 else t))
+
+    def dialog_place(self, w):
+        """WP2: دیالوگی که خودش جایی تعیین نکرده، وسط پنجره‌ی اصلی (یا وسط صفحه وقتی پنهان است) باز می‌شود."""
+        try:
+            if w.wm_positionfrom() == "user":           # geometry با +x+y داده شده: دست نمی‌خورد
+                return
+            w.update_idletasks()
+            x, y = self.dialog_spot(w.winfo_width(), w.winfo_height())
+            w.geometry(f"+{x}+{y}")
+        except tk.TclError:
+            pass
+
+    def dialog_spot(self, width, height):
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        if self.winfo_viewable():
+            x = self.winfo_rootx() + (self.winfo_width() - width) // 2
+            y = self.winfo_rooty() + (self.winfo_height() - height) // 3
+            left, top = self.winfo_vrootx(), self.winfo_vrooty()
+            # مانیتور دوم مختصات منفی یا بزرگ‌تر از صفحه‌ی اصلی دارد؛ پس به صفحه‌ی اصلی محدود نمی‌شود
+            return max(left, x), max(top, y)
+        return max(0, (sw - width) // 2), max(0, (sh - height) // 3)
 
     # ---------- 10.6: انیمیشن‌ها (Animator از 157؛ Effects: On / Reduced / Off؛ مینیمایز = فوری) ----------
     def fx_level(self):

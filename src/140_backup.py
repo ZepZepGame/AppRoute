@@ -322,6 +322,14 @@ def backup_merge(cur, bak):
             if isinstance(g, dict) and _group_sig(g) not in gsigs:
                 groups.append(json.loads(json.dumps(g)))
                 gsigs.add(_group_sig(g))
+        chains = t.setdefault("chains", [])                  # CH1: حلقه‌ها به idهای جدید نگاشت می‌شوند
+        have_chains = {c.get("id") for c in chains if isinstance(c, dict)}
+        for c in b.get("chains") or []:
+            if isinstance(c, dict) and c.get("id") and c["id"] not in have_chains:
+                c = json.loads(json.dumps(c))
+                c["hops"] = [idmap.get(h, h) for h in c.get("hops") or []]
+                chains.append(c)
+                have_chains.add(c["id"])
         out["tunnel.json"] = t
     if "shortcuts.json" in bak:
         st, items = _sc_parts(cur.get("shortcuts.json"))

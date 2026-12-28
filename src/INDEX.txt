@@ -23,6 +23,23 @@
     (کومبوی هسته‌ی تب تونل: core_pick_build/selected و core_short_text در 374؛ settings[core_pref] در tunnel.json)
 096_xray_manager.py  (فاز XR: XrayManager(CoreManager) — نصب/اجرا/پایش هسته‌ی Xray کنار sing-box)
     XrayManager: exe_path, version, _probe_version, release_info, install, cleanup_old, check_config, start (و متدهای ارثی از CoreManager: stop/poll/log_tail/...)
+097_psiphon.py
+    Psiphon: psiphon_exe_path/available/install/store/download/from_file (هسته داخل exe نیست)/source_link/parse_config/run_config/link/sidecar/notice, PsiphonManager (start/stop/watch), psiphon_cleanup_orphans؛ چرخه‌ی عمر در 080، config در 100
+380_app_chain.py  (متدهای App، CH4-CH7 — قبل از 370 در parts.txt)
+    تب Chain (chain_tab_build/save/delete/load)، chain_rows (لیست اکانت‌ها)، chain_open، chain_test (تست مرحله‌ای)؛ کانفیگ: chain_build در 100، xray_via در 095
+    CH10: via_relays/acc_test_via/via_result/via_done (تست اکانت از طریق یک اکانت سالم؛ test_core_ready(extra_chains) در 270؛ کلید اکانت via_ms)
+381_app_chain_map.py  (متدهای App، CH12 — بعد از 380)
+    chain_map_build (نیمه‌ی راست تب Chain)، chain_map_draw/points/animate؛ تست درجا: chain_hops_changed/hop_run/hop_one/hop_finish (chain_test در 380 هم همین را صدا می‌زند)
+386_app_claude_fs.py  (متدهای App، CF1 — قبل از 370 در parts.txt)
+    cfs_is_claude, cfs_data_dirs, cfs_files, cfs_state, cfs_apply, cfs_dialog, cfx_list, cfx_state, cfx_apply, cfx_dialog (CF3: روشن/خاموش افزونه‌ها؛ زیرمنوی Claude در 363), cfm_list/cfm_apply (CF4: سرورهای MCP؛ خاموش‌ها در approute_mcp_off.json), cfx_change/cfx_commit/cfx_modes/cfx_fill_modes/cfx_mode_run (CF5: حالت‌ها؛ settings[claude_modes]), cfs_menu_sync, program_folder, data_folder, open_folders (راست‌کلیک شورتکات‌های Claude: ثبت/بستن دسترسی افزونه‌ی Filesystem)؛ منو در 363، فعال/غیرفعال در row_menu_popup (320)
+383_app_help.py  (متدهای App، 2.4 — متن Help > Usage و What's new: CHANGES_TEXT، HELP_BODY، show_help، ترجمه‌ی fa؛ متن را فقط همین‌جا عوض کن، نسخه‌ی قدیمی 330/156d بازنویسی می‌شود)
+385_openvpn_core.py  (متدهای App، VG2)
+    نصب/بررسی هسته‌ی OpenVPN: ovpn_exe، ovpn_signed، ovpn_download، ovpn_run_installer، ovpn_setup (منوی Add در 260)
+378_app_psiphon.py
+    (متدهای App) psiphon_add, psiphon_rename + ترجمه‌ی fa (منوی Add در 260)
+389_app_exit_guard.py  (متدهای App، EG1: settings[exit_action] = block|close|none؛ نگهبان کرش --guard؛ crash_note)
+098_vpngate.py  (VG1/VG3/VG4؛ OV2: کلاینت داخلی sing-box)
+    ovpn_sanitize (allowlist), ovpn_endpoint, ovpn_test_config, ovpn_check, ovpn_probe (sing-box موقت), vpngate_parse/accounts/fetch؛ اکانت در 090 account_to_outbound، منو vpngate_get/test در 385
 100_singbox_config.py  (14 KB)
     build_singbox_config, write_config_files, write_rulesets, atomic_read_json_plain, add_rs
 110_account_dialog.py  (21 KB)
@@ -34,6 +51,14 @@
     world_rings, cc_from_name, account_geo, _geo_fetch, geo_lookup_server, validate_core_settings, History, normalize_item, daily_backup, rd, fill, __init__, sig, record, plan, commit
 140_backup.py  (17 KB)
     BackupError, BackupNeedsPassword, crypto_available, _bk_key, backup_encrypt, backup_decrypt, backup_strip_secrets, backup_ai_reveal, backup_ai_restore, backup_build_zip, backup_read_zip, backup_days, backup_load_daily, _sc_parts, _acct_loose, _acct_has_secret, _sub_sig, _group_sig, backup_preview, backup_merge, backup_replace, tunnel_backup_dump, tunnel_backup_parse
+141_share.py  (SH1/SH4: خالص/بدون UI)
+    SHARE_EXT/.arshare، share_collect/build/is/parse/apply (اکانت، اشتراک، زنجیره، گروه، شورتکات مرورگر؛ پنهان‌سازی داخلی + رمز اختیاری)
+382_app_share.py  (متدهای App، SH2/SH4 — بعد از 381 در parts.txt)
+    share_fa، share_browser_items، share_dialog، share_sniff، share_open، share_add_shortcuts، share_import (منوی Tools در 250، Add در 260، From file در 280، درگ‌دراپ در 330)
+143_storage.py  (ST10: خالص/بدون UI)
+    storage_size/report/clean_cache/orphans/remove_dirs، STORAGE_CACHE_DIRS، STORAGE_AUTO_CHOICES
+387_app_storage.py  (متدهای App، ST10 — قبل از 370)
+    جعبه‌ی Storage در Settings > Backup & Updates (359)؛ storage_auto (از init_core در 340)؛ settings[storage_auto_mb]
 150_ai_client.py  (11 KB)
     _dpapi, protect_secret, unprotect_secret, ai_normalize, build_prompt, AIError, _NoRedirect, ai_base_url, ai_is_local, ai_headers, ai_build_request, _ai_open, ai_chat, ai_list_models, redirect_request, content, clean
 151_ai_files.py  (NA3: خالص/بدون UI)
@@ -181,7 +206,7 @@
     ai_alive/ai_say (فرم AI فقط وقتی Settings بازه وجود دارد)، snip_say
     (پنل‌های قابل‌استفاده‌ی دوباره: hk_panel در 347، lock_panel در 348، upd_panel در 351؛ snip_build در 305 فقط وضعیت و snip_ui در 359 ویجت؛ build_ai_tab در 300 فقط کارهای روزمره: Global mouse shortcuts/History/Private/AI settings...)
 360_app_start_kill.py  (27 KB)
-    tunnel_e2e_async, diag_window, tunnel_diagnose, tunnel_verify_snapshot, tunnel_verify_run, tunnel_verify_now, verify_tunnel, killswitch_engage, killswitch_release, tooling_path (U24: uv/uvx/python زیر .local\bin و uv در APPDATA/LOCALAPPDATA یاد گرفته نمی‌شوند)، tunnel_skip_path, start, learn_lnk_exe, terminate, wait_dead, kill, diagnose, reset_cooldown, reset_all, kill_all, start_selected, confirm_shared_kill, kill_selected, toggle_selected
+    tunnel_e2e_async, diag_window, tunnel_diagnose, tunnel_verify_snapshot, tunnel_verify_run, tunnel_verify_now, verify_tunnel, killswitch_engage, killswitch_release, tooling_path (U24: uv/uvx/python زیر .local\bin و uv در APPDATA/LOCALAPPDATA یاد گرفته نمی‌شوند)، tunnel_skip_path, start, learn_lnk_exe, terminate, wait_dead, kill, diagnose, reset_cooldown, reset_all, kill_all, start_selected, confirm_shared_kill, kill_selected, restart_selected, toggle_selected
 361_app_proxy_programs.py  (متدهای App، W1/W2 — بعد از 360 در parts.txt)
     proxy_addr_build/ips/info/update/menu/copy، proxy_exit_name، acc_proxy_use (Use for proxy port)، acc_apps_map/acc_apps_text (ستون Programs)، acc_programs (دیالوگ وصل/جدا کردن برنامه‌ها به اکانت)
     (فراخوانی: proxy_addr_build از build_tunnel_tab در 250؛ proxy_addr_update از tunnel_ui_tick در 300؛ دستورها در acc_commands/acc_context در 260؛ ترجمه fa در 156c_i18n_proxy.py)
@@ -223,3 +248,4 @@
     «دسترسی بدون اکانت» (MITM + Domain Fronting با Xray جدا): YT_WAYS، YT_SITES (سایت تازه = یک خط این‌جا)، yt_menu_fill، yt_config، yt_spki_hash، yt_make_cert، yt_probe، yt_browser، yt_sessions، youtube_direct(site)، yt_ask_channel (کانال عمومی تلگرام از مترجم گوگل = سایت tgview)، yt_spawn، yt_open، yt_kill، yt_stop
     (منوی جدای No-account access در build_menu 250 (Simple و Advanced)؛ yt_stop در on_close 370؛ گواهی و پروفایل مرورگر در sm_data\ytfront، در بک‌آپ نیست)
 فاز 16: local_appdata/LOCAL_APPDATA (010)؛ lockdown_refresh_core/fw_recheck_moved/lockdown_summary/traffic_empty_text (370)؛ on_window_close/close_choice (240)؛ open_data_folder (359)
+TN2: vpn_badge_pixels (220)؛ CH9: chain_break (380)، broken_chains (158b)؛ MP16: map_flag_menu/map_route (260)؛ CF6: cfc_copy/targets/values/backup/apply (386، منو در 363)

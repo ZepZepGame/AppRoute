@@ -164,6 +164,13 @@ class DropHook:
         s32.DragAcceptFiles.argtypes = [ctypes.c_void_p, ctypes.c_bool]
 
         self._proc = self.WNDPROC(self._wndproc)   # حتما نگه داشته بشه تا garbage collect نشه
+        self.pending = collections.deque()         # فایل‌های رهاشده؛ داخل _wndproc هیچ فراخوانی Tk مجاز نیست (کرش سخت)
+        self.root.after(100, self._pump)
+
+    def _pump(self):
+        self.root.after(100, self._pump)           # اول زمان‌بندی: دیالوگ داخل callback صف را نگه ندارد
+        if self.pending:
+            self.callback(self.pending.popleft())
 
     def hook(self):
         self.root.update_idletasks()
@@ -210,7 +217,7 @@ class DropHook:
                 files = self._files(wp)
             finally:
                 self.s32.DragFinish(wp)
-            self.root.after(10, lambda: self.callback(files))   # Explorer منتظر نمونه
+            self.pending.append(files)                         # فقط پایتون خالص؛ _pump روی Tk پردازش می‌کند
             return 0
         old = self.old.get(hwnd)
         if not old:

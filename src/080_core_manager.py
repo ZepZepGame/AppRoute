@@ -1,3 +1,13 @@
+DL_PROXY = [None]          # DL1: پروکسی لوکالِ دانلود هسته‌ها (None = مستقیم)
+
+
+def dl_open(req, timeout):
+    url = DL_PROXY[0]
+    if not url:
+        return urllib.request.urlopen(req, timeout=timeout)
+    return urllib.request.build_opener(urllib.request.ProxyHandler({"http": url, "https": url})).open(req, timeout=timeout)
+
+
 class CoreManager:
     """نصب/اجرا/پایش هسته‌ی sing-box داخل sm_data\\core. start/stop/restart/download/install آهسته‌ان؛ توی thread پس‌زمینه صدا بزن.
     poll() و status() سریع و بدون قفل‌ان و برای تیک 1 ثانیه‌ای thread اصلی امنن."""
@@ -25,6 +35,7 @@ class CoreManager:
         self._ver = None            # (mtime, size, version)
         self._reader = None
         self.xray = None            # فاز XR: XrayManager همراه (فقط برای هسته‌ی sing-box)
+        self.psiphon = None         # PsiphonManager همراه
         self._xray_busy = False
         self._xray_next = 0.0
 
@@ -108,7 +119,7 @@ class CoreManager:
         req = urllib.request.Request(self._mirror_api("https://api.github.com" + path),
                                      headers={"User-Agent": "AppRoute", "Accept": "application/vnd.github+json"})
         try:
-            with urllib.request.urlopen(req, timeout=15) as r:
+            with dl_open(req, 15) as r:
                 return json.loads(r.read(4000000).decode("utf-8", "replace"))
         except (urllib.error.URLError, OSError, ValueError) as e:
             raise CoreError(f"GitHub API: {e}")
@@ -127,7 +138,7 @@ class CoreManager:
         done = 0
         req = urllib.request.Request(info["url"], headers={"User-Agent": "AppRoute/" + APP_VERSION})
         try:
-            with urllib.request.urlopen(req, timeout=30) as r, open(part, "wb") as f:
+            with dl_open(req, 30) as r, open(part, "wb") as f:
                 total = int(r.headers.get("Content-Length") or 0) or int(info.get("size") or 0)
                 while True:
                     if cancel is not None and cancel.is_set():
@@ -311,6 +322,7 @@ class CoreManager:
             self.state, self.last_error, self._stopping = "starting", "", False
             self.ring.clear()
             self._start_xray(cfg_path)                      # اول Xray، بعد sing-box
+            self._start_psiphon(cfg_path)
             args = [self.exe_path(), "run", "-c", cfg_path, "-D", CORE_DIR]
             flags = (NO_WINDOW | 0x200) if IS_WIN else 0          # 0x200 = CREATE_NEW_PROCESS_GROUP
             try:
@@ -462,8 +474,18 @@ class CoreManager:
             raise CoreError(f"Xray: {e}")
 
     def _stop_xray(self):
+        if self.psiphon is not None:                    # هر جا Xray بسته می‌شود Psiphon هم بسته می‌شود
+            self.psiphon.stop()
         if self.xray is not None:
             self.xray.stop()
+
+    def _start_psiphon(self, cfg_path):
+        side = psiphon_sidecar(cfg_path)
+        if not os.path.isfile(side):
+            return
+        if self.psiphon is None:
+            self.psiphon = PsiphonManager(log=self.log, jobtr=self.jobtr)
+        self.psiphon.start(side)
 
     def _watch_xray(self):
         """اگر Xray بمیرد فقط خودش دوباره اجرا می‌شود؛ sing-box و TUN می‌مانند، پس برنامه‌های تونل‌شده نشت ندارند."""
@@ -516,6 +538,8 @@ class CoreManager:
         if p is None or self.state != "running" or self._stopping:
             return None
         self._watch_xray()
+        if self.psiphon is not None:
+            self.psiphon.watch()
         rc = p.poll()
         if rc is None:
             return None
@@ -547,6 +571,7 @@ class CoreManager:
         extra = 0
         if type(self) is CoreManager:
             extra = XrayManager(log=self.log).cleanup_orphans(scanner, kill_fn)
+            extra += psiphon_cleanup_orphans(self.log, scanner, kill_fn)
         try:
             scanner = scanner or ProcScanner()
             snap = scanner.snapshot()

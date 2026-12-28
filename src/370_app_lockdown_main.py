@@ -347,13 +347,33 @@
         finally:
             self._exit_dlg = False
 
+    # ---------- تست کرش ----------
+    def test_crash_python(self):
+        raise RuntimeError("Test error from the menu")     # report_callback_exception -> crash.log؛ برنامه باز می‌ماند
+
+    def test_crash_hard(self):
+        if not messagebox.askyesno("Test crash", fa_text("The program will close at once, as in a real crash. Continue?"),
+                                   icon="warning", parent=self):
+            return
+        import faulthandler
+        self.log("test: hard crash requested")
+        faulthandler._sigsegv()
+
     def on_close(self):
         if not self.lockdown_on_exit():
             return
         self.rescan()
         self.update_rows()
         running = [i for i in self.items if self.states.get(i["id"]) == "running"]
-        if running:
+        action = self.settings.get("exit_action", "block")      # EG1
+        if action == "close":
+            for t in self.guard_targets():
+                self.kill(t["id"])
+            self.rescan()
+            self.update_rows()
+        elif action == "block":
+            self.guard_act(self.guard_state())
+        elif running:
             ans = self.exit_running_dialog(running)
             if ans is None:
                 return
@@ -494,7 +514,7 @@ def report_crash(exc_type, exc, tb, show=True):
     import traceback
     text = mask_secret("".join(traceback.format_exception(exc_type, exc, tb)))
     try:
-        with open(LOG_FILE, "a", encoding="utf-8") as fh:
+        with open(CRASH_LOG, "a", encoding="utf-8") as fh:
             fh.write(time.strftime("%Y-%m-%d %H:%M:%S") + " CRASH " + text)
     except OSError:
         pass
@@ -505,7 +525,7 @@ def report_crash(exc_type, exc, tb, show=True):
             pass
     if show:
         try:
-            messagebox.showerror("Error", fa_text('An unexpected error occurred; details are in shortcut_manager.log.\n\n')
+            messagebox.showerror("Error", fa_text('An unexpected error occurred; details are in crash.log.\n\n')
                                  + mask_secret(f"{exc_type.__name__}: {exc}"))
         except Exception:
             pass
@@ -531,8 +551,14 @@ if __name__ == "__main__":
     CLI_CMD = cli_command(sys.argv)
     if CLI_CMD and ipc_send(*CLI_CMD):        # 9C.9: نسخه‌ی در حال اجرا دستور را گرفت؛ بدون UAC و بدون پنجره‌ی جدید
         sys.exit(0)
+    if "--guard" in sys.argv[:-1]:           # EG1: نگهبان کرش؛ قبل از UAC و قفل تک‌نسخه
+        sys.exit(App.guard_main(int(sys.argv[sys.argv.index("--guard") + 1])))
     elevate_if_needed()
     if "--unlock" in sys.argv:
+        if IS_WIN and is_admin():
+            cut = atomic_read_json(App.guard_file("guard_blocked.json"), None) or {}
+            for iid in cut:
+                run_advfirewall(["firewall", "delete", "rule", f"name={App.EXIT_RULE}{iid}"])
         sys.exit(unlock_from_cli())
     if "--reset-lock" in sys.argv:                 # 9C.11: فراموشی رمز قفل (بدون UI)
         ok = lock_reset_cli()
@@ -560,8 +586,28 @@ if __name__ == "__main__":
                 "ArvanPlan.AppRoute." + hashlib.sha256(APP_DIR.lower().encode("utf-8")).hexdigest()[:8])
         except Exception:
             pass
+    try:                                 # کرش سخت (access violation / Fatal Python error): محل کد در crash.log
+        import faulthandler
+        ensure_dir(DATA_ROOT)
+        if os.path.exists(CRASH_LOG) and os.path.getsize(CRASH_LOG) > 300000:
+            os.replace(CRASH_LOG, CRASH_LOG + ".old")
+        crash_fh = open(CRASH_LOG, "a", encoding="utf-8")     # تا پایان برنامه باز می‌ماند
+        crash_fh.write(time.strftime("---- start %Y-%m-%d %H:%M:%S") + f" pid={os.getpid()} ----\n")
+        crash_fh.flush()
+        faulthandler.enable(file=crash_fh, all_threads=True)
+    except (OSError, ImportError, ValueError):
+        pass
     app = App()
     app.report_callback_exception = report_crash
+    def hang_watch():                    # اگر رابط ۸ ثانیه گیر کند، محل کد همه‌ی threadها در crash.log
+        try:
+            faulthandler.dump_traceback_later(8, file=crash_fh)
+        except Exception:
+            return
+        tk_gc_drain()                    # CR1: آزادسازی اشیای Tk که GC در نخ‌های دیگر کنار گذاشته
+        app.after(2000, hang_watch)
+    app.after(2000, hang_watch)
+    app.guard_start()                        # EG1
     app.log(f"dpi: {DPI_MODE}")
     def cleanup():                       # 11.4: خروج غیرعادی؛ قانون‌های دائمی (Lockdown/SMLock) عمدا می‌مونن
         for fn in (app.killswitch_release, app.sysproxy_cleanup, app.mini_shutdown, app.core.shutdown, lambda: app.tcore and app.tcore.shutdown()):

@@ -46,6 +46,7 @@
                     self._bgq.put((self.log, (f"bundled xray install failed: {e}",)))
             threading.Thread(target=unpack_xray, daemon=True).start()
         self.after(4000, self.core_upgrade_check)
+        self.after(30000, self.storage_auto)                # ST10
         self.after(1000, self._core_watch)
         self.busy_start()                                   # ساعت شنی «صبر کن» (158a/376)
         self.after(3000, self.sysproxy_watch)               # P6: System proxy ویندوز (اعمال/پاک‌کردن با وضعیت هسته)
@@ -342,9 +343,10 @@
     def log(self, msg):
         try:
             msg = mask_secret(msg)          # هیچ‌وقت پسورد/UUID/کلید توی لاگ نمی‌ره
-            if os.path.exists(LOG_FILE) and os.path.getsize(LOG_FILE) > 300000:
-                os.replace(LOG_FILE, LOG_FILE + ".old")
-            with open(LOG_FILE, "a", encoding="utf-8") as f:
+            path = log_path_for(msg)
+            if os.path.exists(path) and os.path.getsize(path) > 300000:
+                os.replace(path, path + ".old")
+            with open(path, "a", encoding="utf-8") as f:
                 f.write(time.strftime("%Y-%m-%d %H:%M:%S  ") + msg + "\n")
         except OSError:
             pass
@@ -419,7 +421,8 @@
     def tunnel_entries(self, it):
         """همون ورودی‌های app_entries در قالبی که build_singbox_config می‌خواد (paths / dirs / regex)."""
         paths, dirs, regex = [], [], []
-        for ent in self.app_entries(it):
+        only = it.get("exe_only")                    # TR1: برنامه‌ی تب Traffic که در Programs نیست (فقط همان exe)
+        for ent in ([only] if only else self.app_entries(it)):
             p = ent.replace("/", "\\")
             if p.endswith("\\"):
                 dirs.append(p)
@@ -470,12 +473,42 @@
         o = sp.get("opts") or {}
         if sp["kind"] == "firefox":
             return bool(o.get("profile"))
-        if sp["kind"] == "chromium":              # کپی پروفایل لاگین‌ها را می‌پراند: فقط پوشه‌ی دستی کاربر پورت اختصاصی می‌گیرد
-            return bool(o.get("user_data_dir")) or bool(
-                re.search(r"--user-data-dir[= ]", self.ISO_RE.sub("", it.get("target", ""))))
+        if sp["kind"] == "chromium":              # کپی پروفایل لاگین‌ها را می‌پراند: فقط با پوشه‌ی دستی یا تیک Isolated profile
+            return (bool(o.get("user_data_dir"))
+                    or bool(re.search(r"--user-data-dir[= ]", self.ISO_RE.sub("", it.get("target", ""))))
+                    or bool(o.get("isolated", True) and chromium_root(sp.get("exe", ""))))
         if re.search(r"--user-data-dir[= ]", it.get("target", "")):
             return True
         return sp["kind"] == "vscode"             # بدون User data dir دستی: پوشهٔ ایزولهٔ خودکار (همیشه، بدون تیک)
+
+    def iso_exe(self, it):
+        """exe مرورگر Chromium که این آیتم می‌تواند پروفایل جدا بگیرد (با پوشه‌ی دستی کاربر یا غیر Chromium = "")."""
+        sp = it.get("special")
+        if re.search(r"--user-data-dir[= ]", self.ISO_RE.sub("", it.get("target", ""))):
+            return ""
+        if isinstance(sp, dict):
+            if sp.get("kind") != "chromium" or (sp.get("opts") or {}).get("user_data_dir"):
+                return ""
+            exe = sp.get("exe", "")
+        else:
+            exe = item_exe(it) or ""
+            if not it.get("target", "").lstrip('"').lower().startswith(exe.lower()):
+                return ""
+        return exe if exe and chromium_root(exe) else ""
+
+    def set_iso(self, it, on):
+        """آیتم معمولی Chromium را «شورتکات خاص» می‌کند و تیک Isolated profile را ذخیره می‌کند."""
+        exe = self.iso_exe(it)
+        if not exe:
+            return
+        sp = it.get("special")
+        if not isinstance(sp, dict):
+            opts = {}
+            m = re.search(r'--profile-directory=(?:"([^"]+)"|([^"]+?))(?="|\s+--|\s*$)', it.get("target", ""))
+            if m:
+                opts["profile"] = (m.group(1) or m.group(2)).strip()
+            sp = it["special"] = {"kind": "chromium", "exe": exe, "opts": opts}
+        sp.setdefault("opts", {})["isolated"] = bool(on)
 
     def inst_port(self, it):
         """پورت loopback اختصاصی آیتم (پایدار: از hash از id، تصادم و پورت اشغال‌شده رد می‌شود)."""
@@ -791,6 +824,9 @@
         if ref.startswith(GROUP_PREFIX):
             g = find_group(self.tstore.data, ref)
             return f"Auto: {g.get('name')}" if g else "(group missing)"
+        if ref.startswith(CHAIN_PREFIX):                      # CH6
+            c = find_chain(self.tstore.data, ref)
+            return fa_text("Chain: {0}").format(c.get("name")) if c else fa_text("(chain missing)")
         if acc_names is None:
             acc_names = {a["id"]: (a.get("name") or a.get("address") or "?")
                          for a in self.tstore.data.get("accounts", [])}
@@ -831,6 +867,8 @@
         groups.sort(key=lambda g: g.get("id") != self.AUTO_ALL_ID)
         out += [(("\u2605 Best automatic" if g.get("id") == self.AUTO_ALL_ID else f"\u2605 Auto: {g.get('name')}")
                  + f"  [{str(g['id'])[:6]}]", group_ref(g)) for g in groups]
+        out += [(f"{c.get('name')}  [{str(c['id'])[:6]}]", chain_ref(c))          # CH6
+                for c in self.tstore.data.get("chains") or [] if c.get("id")]
         for a in sorted(self.tstore.data.get("accounts", []), key=self.tunnel_sort_key):
             d = a.get("delay_ms") or 0
             tag = f"  \u25CF {d} ms" if d > 0 else ("  \u2717 timeout" if a.get("last_test") else "")
@@ -884,7 +922,7 @@
 
     def tunnel_choice_color(self, ref):
         """سبز = سریع (<500ms)، زرد = کندتر، قرمز = تست شکست‌خورده، None = تست‌نشده/Default/Free."""
-        a = self.tstore.get_account(ref)
+        a = self.tstore.get_account(ref) or find_chain(self.tstore.data, ref)
         if not a:
             return None
         d = a.get("delay_ms") or 0
@@ -898,7 +936,7 @@
         accs = {a["id"]: a for a in data.get("accounts", [])}
         subs = {x["id"]: x.get("name") for x in data.get("subs") or []}
         current = radio_var.get() if radio_var is not None else None
-        adv, groups = None, {}
+        adv, groups, chains = None, {}, None
 
         def add(tgt, label, ref):
             kw = {"foreground": c} if (c := self.tunnel_choice_color(ref)) else {}
@@ -916,6 +954,11 @@
                 title = subs.get(sid) or a.get("group") or ""
                 key = (sid if subs.get(sid) else title) if title else ""
                 groups.setdefault(key, (title, []))[1].append((label.rsplit("  [", 1)[0], ref))
+                continue
+            if str(ref).startswith(CHAIN_PREFIX):                  # CH6: Tunnel > Chain > اسم
+                if chains is None:
+                    chains = tk.Menu(menu, tearoff=0)
+                add(chains, label.rsplit("  [", 1)[0], ref)
                 continue
             if self.tunnel_is_advanced(ref):
                 if adv is None:
@@ -941,6 +984,9 @@
                 mark = "\u25CF " if any(ref == current for _l, ref in items) else ""
                 green = sum(self.tunnel_choice_color(ref) == "#1a8f3c" for _l, ref in items)      # MN6
                 menu.add_cascade(label=f"{mark}{title or fa_text('Other accounts')}  ({green}/{len(items)})", menu=sub)
+        if chains is not None:
+            mark = "\u25CF " if str(current).startswith(CHAIN_PREFIX) else ""
+            menu.add_cascade(label=mark + fa_text("Chain"), menu=chains)
         if adv is not None:
             menu.add_cascade(label="Advanced route...", menu=adv)
 
@@ -950,9 +996,9 @@
             w.destroy()
         self.add_tunnel_entries(self.tunnel_sub, lambda ref: self.set_row_tunnel, self.v_row_tunnel)
 
-    def set_row_tunnel(self, pick=None):
-        ref, changed = self.v_row_tunnel.get(), 0
-        for it in self.selected_items():
+    def set_row_tunnel(self, pick=None, items=None):
+        ref, changed, moves = self.v_row_tunnel.get(), 0, []
+        for it in (items or self.selected_items()):                    # items: MP16 (نقشه)
             if pick:                                                   # N13: مقدار جدا برای هر برنامه
                 ref = pick(it)
             if not self.confirm_unguard(it, ref, ""):                  # تأیید جدا برای هر برنامه
@@ -968,10 +1014,44 @@
             changed += 1
             if ref == "off":
                 self.free_now(it)
+            elif it["id"] in self.tunnel_live:                        # برنامه‌ی روشن: تعویض درجا
+                new = self.tunnel_ref(it)
+                if new and new != self.tunnel_live[it["id"]]:
+                    moves.append((it, new))
         if changed:
             self.save_soon()
             self.flash(fa_text('Free ({0}): applied; close the open program and run it again').format(changed) if ref == "off"
                        else fa_text('Tunnel ({0}): applies on the next Start').format(changed))
+        if moves:
+            self.hot_switch(moves)
+
+    def hot_switch(self, moves):
+        """تعویض اکانت برنامه‌ی روشن: تا وقتی اکانت تازه جواب ندهد اینترنت همان برنامه بسته است."""
+        for en, fa in (("Switching the tunnel...", "در حال تعویض تونل..."),
+                       ("Tunnel switched", "تونل عوض شد"),
+                       ("{0}\n\nThe internet of the program stays blocked. Pick another account or restart the program.",
+                        "{0}\n\nاینترنت برنامه بسته می‌ماند. اکانت دیگری انتخاب کنید یا برنامه را دوباره اجرا کنید.")):
+            FA_UI.setdefault(en, fa)
+            FA_REV.setdefault(FA_UI[en], en)
+        ids = [it["id"] for it, _ref in moves]
+        self.flash(fa_text('Switching the tunnel...'), 60)
+        self.update_idletasks()
+        self.killswitch_engage(crash=False, only=ids)       # اول بستن، بعد تعویض
+        for it, ref in moves:
+            self.tunnel_live[it["id"]] = ref
+        try:
+            self.tunnel_sync()
+            for ref in {r for _it, r in moves}:
+                self.tunnel_preflight(ref)
+        except ProxyError as e:
+            self.killswitch_engage(crash=False, only=ids)   # tunnel_sync ممکن است قفل را برداشته باشد
+            self.log(f"tunnel switch failed: {e}")
+            messagebox.showwarning("Tunnel", fa_text(
+                "{0}\n\nThe internet of the program stays blocked. Pick another account or restart the program."
+            ).format(e), parent=self)
+            return
+        self.killswitch_release()
+        self.flash(fa_text('Tunnel switched'), 8)
 
     def set_row_free(self):
         self.v_row_tunnel.set("off")
@@ -1000,8 +1080,12 @@
     def rule_apps_opts(self):
         """RL6: مسیر آیتم‌هایی که قانون scope=apps انتخابشان کرده."""
         ids = {i for r in self.scoped_rules() for i in r.get("apps") or []}
-        return {it["id"]: dict(self.tunnel_entries(it), inbound_only=self.inst_on(it))
-                for it in self.items if it["id"] in ids}
+        out = {it["id"]: dict(self.tunnel_entries(it), inbound_only=self.inst_on(it))
+               for it in self.items if it["id"] in ids}
+        for i in ids:                                  # TR1: "exe:<مسیر>"
+            if str(i).startswith("exe:"):
+                out[i] = dict(self.tunnel_entries(self.exe_item(i[4:])), inbound_only=False)
+        return out
 
     def wide_rules_sig(self):
         """RL3: "" = لازم نیست TUN برای قانون‌ها روشن شود؛ وگرنه امضای قانون‌ها (تغییر مسیر برنامه = همگام‌سازی)."""
@@ -1121,7 +1205,7 @@
                     raise CoreError(fa_text('No member of the group answered'))
                 ms = min(got)
             else:
-                ms = self.core.clash.delay("manual" if ref == "manual" else "acct-" + ref)
+                ms = self.core.clash.delay(ref if ref == "manual" or ref.startswith(CHAIN_PREFIX) else "acct-" + ref)
         except CoreError as e:
             raise ProxyError(fa_text('The account did not answer:\n{0}').format(e))
         self.log(f"tunnel: preflight OK {ms} ms")

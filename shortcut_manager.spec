@@ -4,6 +4,7 @@
 #   core.zip         official sing-box 1.14.11 Windows zip (bundled into the exe; sing-box is GPL-3.0). Without it the
 #                    app asks to download the core on first use (needs GitHub / a mirror).
 #   xray.zip         official Xray-windows-64.zip 26.12.22, renamed (MPL-2.0); optional, same idea as core.zip.
+#   (The Psiphon core is NOT bundled; the app downloads it only if the user asks.)
 #   app.ico          icon of the exe.
 #   version_info.txt file version resource.
 import os

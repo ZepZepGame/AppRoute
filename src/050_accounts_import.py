@@ -3,7 +3,7 @@
 # (همه‌ی این بخش بدون UI است و جدا قابل تست است)
 # ===========================================================================
 SUB_UA = "v2rayN/6.60"
-TUNNEL_PROTOCOLS = ("vmess", "vless", "trojan", "shadowsocks", "hysteria2", "tuic", "wireguard", "socks", "http")
+TUNNEL_PROTOCOLS = ("vmess", "vless", "trojan", "shadowsocks", "hysteria2", "tuic", "wireguard", "socks", "http", "psiphon", "openvpn")
 TUNNEL_NETWORKS = ("tcp", "ws", "grpc", "h2", "httpupgrade", "xhttp", "quic", "kcp")
 
 ACCOUNT_DEFAULTS = {
@@ -358,6 +358,8 @@ def _q(d):
 def account_to_link(a):
     """account -> لینک اشتراک (رفت‌وبرگشت با parse_link)."""
     p, host, port = a["protocol"], _fmt_host(a["address"]), a["port"]
+    if p in ("psiphon", "openvpn"):        # config هرگز به لینک/کیوآر تبدیل نمی‌شود
+        return ""
     tag = "#" + urllib.parse.quote(a["name"], safe="")
     qu = lambda x: urllib.parse.quote(x, safe="")
     if p == "vmess":

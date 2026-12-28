@@ -27,6 +27,14 @@ def mapfx_curve(p0, p1, k, samples=MAPFX_SAMPLES):
     return out
 
 
+def mapfx_join(legs):
+    """چند تکه‌ی پشت‌سرهم (مسیر زنجیره) -> یک خط؛ نقطه‌ی مشترک یک بار."""
+    out = list(legs[0])
+    for leg in legs[1:]:
+        out += leg[1:]
+    return out
+
+
 def mapfx_offset(points, dist):
     """همان قوس با فاصله‌ی عمودی dist (کنار هم)؛ دو سر به هم نزدیک می‌شوند."""
     import math
@@ -64,12 +72,14 @@ def mapfx_state(acc):
 
 
 def mapfx_links(snap, prev, dt):
-    """snapshot شمارنده -> {(app, out): [down/s, up/s]} برای مسیرهای acct-* و direct (همه‌ی مستقیم‌ها یکی).
+    """snapshot شمارنده -> {(app, out): [down/s, up/s]} برای مسیرهای acct-*، chain-* و direct (همه‌ی مستقیم‌ها یکی).
     -> (links, totals جدید، برنامه‌های مسیر مستقیم). فقط برنامه‌هایی که اتصال باز دارند."""
     totals, links, direct = {}, {}, set()
     for app, s in snap.items():
         for out, (up, down) in (s.get("by_out") or {}).items():
-            if out != "direct" and not out.startswith("acct-"):
+            if out != "direct" and not out.startswith(("acct-", CHAIN_PREFIX)):
+                continue
+            if out != "direct" and app.endswith("\\xray.exe"):    # حلقه‌ی Xray زنجیره به حلقه‌ی قبل (via-)
                 continue
             totals[(app, out)] = (up, down)
             if not s.get("conns") or (app, out) not in prev or dt <= 0:
@@ -136,6 +146,7 @@ class MapArcs:
         self.app, self.cv, self.win, self.xy = app, cv, win, xy
         self.groups, self.me, self.background = groups, me, background
         self.links, self.totals, self.direct = {}, {}, set()
+        self.chains = {}
         self.dest_prev, self.direct_apps, self.want, self.busy, self.asked = None, {}, set(), False, False
         self.dragging = lambda: False
         self.t_sample, self.t_frame, self.hot, self.card_cc, self.spent = 0.0, time.monotonic(), None, None, [0.0, 0]
@@ -155,6 +166,39 @@ class MapArcs:
 
     def account(self, out):
         return self.app.tstore.get_account(out[5:])
+
+    def chain_info(self, ref):
+        """-> {name, delay, state, hops [(n, id, نام, geo یا None)]} یا None."""
+        c = next((x for x in self.app.chain_list() if chain_ref(x) == ref), None)
+        if c is None:
+            return None
+        hops = []
+        for n, hid in enumerate(c.get("hops") or [], 1):
+            a = self.app.tstore.get_account(hid)
+            name = str((a or {}).get("name") or (a or {}).get("address") or "?")
+            hops.append((n, hid, name, account_geo(a) if a else None))
+        state = "down" if self.app.chain_break(c)[0] else mapfx_state(c)          # CH9
+        return {"name": str(c.get("name") or "?"), "delay": c.get("delay_ms") or 0, "state": state, "hops": hops}
+
+    def state_of(self, out):
+        if out.startswith("direct"):
+            return "direct"
+        if out.startswith(CHAIN_PREFIX):
+            info = self.chains.get(out)
+            return info["state"] if info else "down"
+        return mapfx_state(self.account(out))
+
+    def chain_stops(self, out):
+        """-> [([شماره‌ی حلقه‌ها], cc, نقطه)]؛ حلقه‌های پشت‌سرهم یک کشور یکی، حلقه‌ی بی‌مکان رد می‌شود."""
+        stops = []
+        for n, _hid, _name, geo in (self.chains.get(out) or {}).get("hops", ()):
+            if not geo:
+                continue
+            if stops and stops[-1][1] == geo["cc"]:
+                stops[-1][0].append(n)
+            else:
+                stops.append(([n], geo["cc"], self.xy(geo["lon"], geo["lat"])))
+        return stops
 
     def place(self, out):
         """-> (cc, نقطه‌ی روی صفحه) اکانت؛ روی نقشه نیست = None."""
@@ -188,11 +232,17 @@ class MapArcs:
             if ("", "direct") in live and self.app.settings.get("map_dest_geo") is None and not self.asked:
                 self.asked = True
                 self.cv.after(100, self.ask)
-        changed = False
+        refs = {k[1] for k in (*live, *self.links) if k[1].startswith(CHAIN_PREFIX)}
+        chains = {ref: self.chain_info(ref) for ref in refs}
+        changed = any(ref in self.chains and (self.chains[ref] or {}).get("hops") != (info or {}).get("hops")
+                      for ref, info in chains.items())
+        self.chains = chains
         for key, rate in live.items():
             link = self.links.get(key)
             if link is None:
-                link = self.links[key] = {"phase": 0.0, "icon": None, "next_icon": now + 0.5, "items": None}
+                # icon/next_icon/turn/icon_app: [آپلود، دانلود]
+                link = self.links[key] = {"phase": 0.0, "icon": [None, None], "next_icon": [now + 0.5, now + 1.6],
+                                          "turn": [-1, -1], "icon_app": [None, None], "items": None}
                 changed = True
             link.update(rate=rate, seen=now, end=0.0)
         for key, link in list(self.links.items()):
@@ -200,7 +250,7 @@ class MapArcs:
             if key not in live:
                 link["rate"] = [0.0, 0.0]
             gone = not snap or now - link["seen"] > self.KEEP_S or (app and not (snap.get(app) or {}).get("conns"))
-            if not out.startswith("direct") and mapfx_state(self.account(out)) == "down" and key not in live:
+            if not out.startswith("direct") and self.state_of(out) == "down" and key not in live:
                 gone = True
             if gone and not link["end"]:
                 link["end"] = now + self.END_S
@@ -268,7 +318,21 @@ class MapArcs:
         same = {}
         for n, key in enumerate(sorted(order)):
             link = self.links[key]
-            if key[1].startswith("direct"):
+            tag = f"fxa{n}"
+            via = []                                       # نقطه‌های میانی (حلقه‌های زنجیره)
+            if key[1].startswith(CHAIN_PREFIX):
+                c = next((x for x in self.app.chain_list() if chain_ref(x) == key[1]), None)
+                if c and self.app.chain_break(c)[0]:       # CH9: مسیر قطع جدا رسم می‌شود (broken_chains)
+                    continue
+                stops = self.chain_stops(key[1])
+                if not stops:
+                    continue
+                cc, end = stops[-1][1], stops[-1][2]
+                via = [s[2] for s in stops[:-1]]
+                k = same.get(cc, 0)
+                same[cc] = k + 1
+                self.hop_marks(key, stops, tag)
+            elif key[1].startswith("direct"):
                 cc, k = key[1][7:], 1
                 # پرچم و خط فقط روی جای واقعی خود کشور؛ کشور خود کاربر یا نامعلوم = فقط نوشته زیر نشانگر You
                 if cc not in COUNTRIES or cc == (self.me() or {}).get("cc"):
@@ -285,27 +349,80 @@ class MapArcs:
                 cc, end = found
                 k = same.get(cc, 0)
                 same[cc] = k + 1
-            pts = mapfx_curve(o, end, k)
-            tag = f"fxa{n}"
+            stops_xy = [o] + via + [end]
+            legs = [mapfx_curve(a, b, k if i == 0 else i % 2) for i, (a, b) in enumerate(zip(stops_xy, stops_xy[1:]))]
+            pts = mapfx_join(legs)
             size = sum(((pts[i + 1][0] - pts[i][0]) ** 2 + (pts[i + 1][1] - pts[i][1]) ** 2) ** 0.5
                        for i in range(len(pts) - 1))
-            count = min(10, max(3, int(size / 26)))
+            count = min(10 * len(legs), max(3, int(size / 26)))
             lanes = []                                    # 0 = آپلود (رفت)، 1 = دانلود (برگشت: نقطه‌ها برعکس)
-            for path in (mapfx_offset(pts, 4.5), mapfx_offset(pts, -4.5)[::-1]):
+            for path in (mapfx_join([mapfx_offset(x, 4.5) for x in legs]),
+                         mapfx_join([mapfx_offset(x, -4.5) for x in legs])[::-1]):
                 base = cv.create_line(*[c for p in path for c in p], width=1, tags=("fx", "fxline", tag))
                 dashes = [cv.create_line(0, 0, 0, 0, capstyle="round", tags=("fx", "fxline", tag))
                           for _ in range(count)]
-                lanes.append({"pts": path, "base": base, "dashes": dashes, "look": None})
-            link["items"] = {"pts": lanes[0]["pts"], "lanes": lanes, "icon": None}
+                lanes.append({"pts": path, "base": base, "dashes": dashes, "look": None, "icon": None})
+            link["items"] = {"lanes": lanes, "legs": len(legs)}
             cv.tag_bind(tag, "<Enter>", lambda e, key=key: self.enter(key, e))
             cv.tag_bind(tag, "<Leave>", lambda e: self.leave())
             self.paint(link, key, time.monotonic())
         if cv.find_withtag("dot"):
             cv.tag_lower("fxline", "dot")
+        self.broken_chains(o)
         cv.tag_raise("me")                                # پرچم و نشانگر خود کاربر زیر خط‌ها نماند
         self.labels()
         self.card()
         self.server_card()
+
+    def broken_chains(self, origin):
+        """CH9: زنجیره‌ی خرابِ در استفاده: خط تا آخرین حلقه‌ی سالم، ضربدر روی محل قطع؛ بعد از آن چیزی رسم نمی‌شود."""
+        used = {self.app.tunnel_ref(it) for it in self.app.items}
+        cv, color = self.cv, MAPFX_COLORS["down"]
+        for c in self.app.chain_list():
+            n = self.app.chain_break(c)[0]
+            if not n or chain_ref(c) not in used:
+                continue
+            pts, target = [origin], None
+            for num, hid in enumerate(c.get("hops") or [], 1):
+                a = self.app.tstore.get_account(hid)
+                geo = account_geo(a) if a else None
+                if geo:
+                    pt = self.xy(geo["lon"], geo["lat"])
+                    if num < n:
+                        pts.append(pt)
+                    elif num == n:
+                        target = pt
+                if num >= n:
+                    break
+            for p, q in zip(pts, pts[1:]):
+                cv.create_line(*p, *q, fill=color, width=2, tags=("fx", "fxbroken"))
+            last = pts[-1]
+            if target and target != last:
+                x, y = (last[0] + target[0]) / 2, (last[1] + target[1]) / 2
+            else:                                          # حلقه‌ی حذف‌شده/بی‌مکان: کنار آخرین نقطه
+                x, y = last[0] + 34, last[1] - 26
+            cv.create_line(*last, x, y, fill=color, width=2, dash=(4, 3), tags=("fx", "fxbroken"))
+            for dx in (-7, 7):
+                cv.create_line(x - dx, y - 7, x + dx, y + 7, fill=color, width=4, capstyle="round",
+                               tags=("fx", "fxbroken"))
+            cv.create_text(x, y + 18, text=fa_text("Blocked at hop {0}: {1}").format(n, c.get("name") or "?"),
+                           font=(ui_font_family(), 8, "bold"), fill=color, tags=("fx", "fxbroken"))
+
+    def hop_marks(self, key, stops, tag):
+        """شماره‌ی هر حلقه کنار کشورش (کشور بدون نقطه‌ی سرور: نقطه و پرچم هم)."""
+        cv, color = self.cv, MAPFX_COLORS[self.state_of(key[1])]
+        for nums, cc, (x, y) in stops:
+            if cc not in self.groups():
+                cv.create_oval(x - 6, y - 6, x + 6, y + 6, fill=color, outline="white", tags=("fx", tag))
+                flag = self.app.tdash_flag(cc, 22)
+                if flag:
+                    cv.create_image(x + 8, y, image=flag, anchor="sw", tags=("fx", tag))
+            t = cv.create_text(x - 16, y - 12, text=",".join(map(str, nums)), fill="black",
+                               font=(ui_font_family(), 8, "bold"), tags=("fx", "fxhop", tag))
+            x0, y0, x1, y1 = cv.bbox(t)
+            r = cv.create_oval(x0 - 4, y0 - 2, x1 + 4, y1 + 2, fill="#ffffff", outline=color, width=2,
+                               tags=("fx", "fxhop", tag))
+            cv.tag_raise(t, r)
 
     def direct_mark(self, end, cc):
         """مقصد لینک مستقیم: پرچم و نام کشور مقصد و زیرش «مستقیم» (کشور نامعلوم = فقط «مستقیم»)."""
@@ -323,7 +440,7 @@ class MapArcs:
 
     def paint(self, link, key, now):
         """رنگ/ضخامت (فقط وقتی عوض شده) و جای تکه‌خط‌ها."""
-        state = "direct" if key[1].startswith("direct") else mapfx_state(self.account(key[1]))
+        state = self.state_of(key[1])
         for i, lane in enumerate(link["items"]["lanes"]):
             color = "#4aa8ff" if i == 1 and state == "ok" else MAPFX_COLORS[state]     # دانلودِ سالم = آبی
             self.paint_lane(link, key, lane, color, link["rate"][1 - i], now)        # rate = [down, up]
@@ -350,40 +467,45 @@ class MapArcs:
             cv.coords(d, ax, ay, mx, my, bx, by)
 
     def move_icon(self, key, link, now, dt):
-        """MP2: گاهی آیکون برنامه یک بار از مبدا تا سرور می‌رود (نمادین)."""
-        cv, it = self.cv, link["items"]
+        """MP2: گاهی آیکون برنامه روی خط می‌رود (نمادین): آپلود از مبدا به سرور، دانلود از سرور به مبدا."""
+        cv, items = self.cv, link["items"]
         apps = (sorted(self.direct_apps.get(key[1]) or self.direct) if key[1].startswith("direct")
                 else [key[0]] if key[0] else [])
-        if not apps or not self.cfg("map_icons"):
-            link["icon"] = None
-        elif link["icon"] is None:
-            busy = sum(1 for x in self.links.values() if x["icon"] is not None)
-            if now >= link["next_icon"] and busy < MAPFX_MAX_ICONS and not link["end"] and sum(link["rate"]) > 0:
-                link["icon"] = 0.0
-                link["turn"] = link.get("turn", -1) + 1           # کمان مستقیم مشترک است: برنامه‌ها به نوبت
-                link["icon_app"] = apps[link["turn"] % len(apps)]
-        else:
-            link["icon"] += dt / 2.2
-            if link["icon"] >= 1.0:
-                link["icon"], link["next_icon"] = None, now + 2.5 + (hash(key) % 25) / 10.0
-        if link["icon"] is None:
-            if it["icon"] is not None:
-                cv.delete(it["icon"])
-                it["icon"] = None
-            return
-        x, y = mapfx_at(it["pts"], link["icon"])
-        if it["icon"] is None:
-            app = link.get("icon_app") or apps[0]
-            img, _has = self.app.mini_app_icon(app, traffic_app_name(app), 16)
-            it["icon"] = cv.create_image(x, y, image=img, tags=("fx",))
-        else:
-            cv.coords(it["icon"], x, y)
+        for i, lane in enumerate(items["lanes"]):          # 0 = آپلود، 1 = دانلود (pts برعکس است)
+            pos = link["icon"][i]
+            if not apps or not self.cfg("map_icons"):
+                pos = None
+            elif pos is None:
+                busy = sum(1 for x in self.links.values() if x["icon"][i] is not None)
+                if (now >= link["next_icon"][i] and busy < MAPFX_MAX_ICONS and not link["end"]
+                        and link["rate"][1 - i] > 0):     # rate = [down, up]
+                    pos = 0.0
+                    link["turn"][i] += 1                   # کمان مستقیم مشترک است: برنامه‌ها به نوبت
+                    link["icon_app"][i] = apps[link["turn"][i] % len(apps)]
+            else:
+                pos += dt / (2.2 * items["legs"])
+                if pos >= 1.0:
+                    pos, link["next_icon"][i] = None, now + 2.5 + (hash((key, i)) % 25) / 10.0
+            link["icon"][i] = pos
+            if pos is None:
+                if lane["icon"] is not None:
+                    cv.delete(lane["icon"])
+                    lane["icon"] = None
+                continue
+            x, y = mapfx_at(lane["pts"], pos)
+            if lane["icon"] is None:
+                app = link["icon_app"][i] or apps[0]
+                img, _has = self.app.mini_app_icon(app, traffic_app_name(app), 16)
+                lane["icon"] = cv.create_image(x, y, image=img, tags=("fx",))
+            else:
+                cv.coords(lane["icon"], x, y)
 
     def labels(self):
         """MP13: پرچم و بهترین تأخیر کنار هر سرور."""
         cv = self.cv
         light = self.background() > "#888888"
         linked = {found[0] for found in (self.place(k[1]) for k in self.links if not k[1].startswith("direct")) if found}
+        linked |= {g["cc"] for info in self.chains.values() if info for _n, _i, _m, g in info["hops"] if g}
         self.beat_size = 9
         for cc, (lat, lon, accs) in self.groups().items():
             x, y = self.xy(lon, lat)
@@ -435,6 +557,13 @@ class MapArcs:
             if out[7:] in COUNTRIES:
                 head += " - " + mapfx_country(out[7:])
             lines = [head] + sorted(traffic_app_name(a) for a in self.direct_apps.get(out) or self.direct)[:8]
+        elif out.startswith(CHAIN_PREFIX):
+            info = self.chains.get(out) or {"name": "?", "delay": 0, "hops": []}
+            lines = [traffic_app_name(app), fa_text("Chain: {0}").format(info["name"])]
+            lines += [f"{n}. {name}" + (f" - {mapfx_country(g['cc'])}" if g else " - ?")
+                      for n, _i, name, g in info["hops"]]
+            if info["delay"] > 0:
+                lines.append(fa_text("ping {0}").format(info["delay"]) + " ms")
         else:
             acc = self.account(out) or {}
             lines = [traffic_app_name(app), str(acc.get("name") or acc.get("address") or "?")]
@@ -469,7 +598,10 @@ class MapArcs:
             return
         lat, lon, accs = group
         attached = self.app.acc_apps_map()
-        live = {traffic_app_name(a) for (a, out) in self.links if a and any(out == "acct-" + x["id"] for x in accs)}
+        here = {x["id"] for x in accs}
+        outs = {"acct-" + i for i in here}
+        outs |= {ref for ref, info in self.chains.items() if info and any(h[1] in here for h in info["hops"])}
+        live = {traffic_app_name(a) for (a, out) in self.links if a and out in outs}
         names = sorted(live | {n for x in accs for n in attached.get(x["id"], [])})
         lines = [fa_text("Programs on this server:")]
         lines += [("\u25cf " if n in live else "\u25cb ") + n for n in names[:12]] or [fa_text("(none)")]
@@ -538,7 +670,7 @@ class MapArcs:
 for _en, _fa in (("Destination flags", "پرچم مقصد"),
                  ("To show the destination country flag on direct lines, the IP addresses your direct connections go to are sent to {0}. Nothing is saved to disk.\n\nContinue?",
                   "برای نشان دادن پرچم کشور مقصد روی خط‌های مستقیم، نشانی مقصد اتصال‌های مستقیم شما به {0} فرستاده می‌شود. چیزی روی دیسک ذخیره نمی‌شود.\n\nادامه می‌دهید؟"),
-                 ("Direct", "مستقیم"), ("Programs on this server:", "برنامه‌های این سرور:"), ("(none)", "(هیچ)"),
+                 ("Direct", "مستقیم"), ("Chain: {0}", "زنجیره: {0}"), ("Programs on this server:", "برنامه‌های این سرور:"), ("(none)", "(هیچ)"),
                  ("Map", "نقشه"), ("Animate connection lines", "خط‌های متحرک اتصال"),
                  ("App icon moving on the line", "آیکون برنامه روی خط"),
                  ("Line width follows speed", "ضخامت خط بر اساس سرعت"), ("Speed card in the corner", "کارت سرعت گوشه‌ی نقشه"),

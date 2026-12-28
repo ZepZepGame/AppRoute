@@ -85,12 +85,18 @@
             mb["menu"] = m
             mb.pack(side="left")
             return m
+        self.ovpn_fa()
+        self.share_fa()
         add = drop("Add", (("Manual...", self.acc_add_manual), ("Paste text...", self.acc_paste_dialog), ("From clipboard", self.acc_paste),
-                           ("From file...", self.acc_from_file), ("v2rayN file (guiNDB.db / guiNConfig.json)...", self.acc_from_v2rayn),
+                           ("From file...", self.acc_from_file),
+                           ("From shared file (.arshare)...", self.share_open), ("v2rayN file (guiNDB.db / guiNConfig.json)...", self.acc_from_v2rayn),
                            ("Subscription...", self.acc_add_sub),
                            ("QR code from image file...", self.qr_from_file),
                            ("QR code from clipboard image", self.qr_from_clipboard),
-                           ("QR code from screen", self.qr_from_screen)))
+                           ("QR code from screen", self.qr_from_screen), ("Psiphon config file...", self.psiphon_add),
+                           ("VPN Gate: get servers...", self.vpngate_get),
+                           ("VPN Gate: test servers", self.vpngate_test),
+                           ("VPN Gate: simultaneous connections...", self.vpngate_limit)))
         add.add_separator()
         add.add_command(label="Auto groups...", command=self.acc_groups)
         self.failover_menu_build(add)                                               # 9C.7
@@ -104,6 +110,7 @@
             for t, k in (("clipboard", "text"), ("clipboard (base64)", "b64"), ("file...", "file")):
                 mex.add_command(label=f"{s} → {t}", command=lambda a=a, k=k: self.acc_export(a, k))
         ma.add_cascade(label="Export", menu=mex)
+        ma.add_command(label="Send to another system...", command=self.share_dialog)
         mba["menu"] = ma
         mba.pack(side="left")
         mb = ttk.Menubutton(tools.add_group(), text="Test")                     # 7.5
@@ -243,6 +250,7 @@
             shown = set(view)
             slots = [n for n, a in enumerate(lst) if a["id"] in shown]
             by_id = {a["id"]: a for a in lst}
+            new = [i for i in new if i in by_id]               # CH5: ردیف‌های زنجیره جابه‌جا نمی‌شوند
             for n, aid in zip(slots, new):
                 lst[n] = by_id[aid]
         self.settings["acc_sort"] = ["", False]       # جابه‌جایی دستی = ترتیب دستی
@@ -258,6 +266,14 @@
             tv.selection_set(row)
         tv.focus_set()
         m = tk.Menu(self, tearoff=0)
+        cid = self.chain_focus_id()                              # CH5: دستورهای اکانت برای زنجیره بی‌معنی‌اند
+        if cid:
+            for label, cmd in (("Edit chain", self.chain_open), ("Test path", lambda c: (self.chain_open(c), self.chain_test(c))),
+                               ("Delete", self.chain_delete)):
+                m.add_command(label=label, command=lambda f=cmd, c=cid: f(c))
+            m.add_command(label="Send to another system...", command=self.share_dialog)
+            m.tk_popup(e.x_root, e.y_root)
+            return
         for label, cmd in self.acc_commands():
             m.add_command(label=label, command=cmd)
         single = tk.Menu(m, tearoff=0)
@@ -280,12 +296,15 @@
             m.add_cascade(label=f"Attached programs ({len(att)})", menu=ap)
         if sel:                                                                    # RA1
             m.add_cascade(label="Rules", menu=self.account_rules_menu(m, [a["id"] for a in sel]))
+            self.chain_fa()
+            m.add_cascade(label="Test through chain", menu=self.via_menu(m))
         m.add_cascade(label="Single tests", menu=single)
         m.add_separator()
         for label, cmd in (("Paste from clipboard", self.acc_paste), ("Select all", lambda: self.acc_select("all")),
                            ("Invert selection", lambda: self.acc_select("invert")),
                            ("Clear selection", lambda: self.acc_select("none")),
-                           ("Export selected to file...", lambda: self.acc_export(False, "file"))):
+                           ("Export selected to file...", lambda: self.acc_export(False, "file")),
+                           ("Send to another system...", self.share_dialog)):
             m.add_command(label=label, command=cmd)
         m.tk_popup(e.x_root, e.y_root)
 
@@ -336,10 +355,17 @@
         self.acc_done(f"Added: {res['name']}" if added else fa_text('This account already exists (duplicate)'))
 
     def acc_edit(self):
+        cid = self.chain_focus_id()                              # CH5
+        if cid:
+            self.chain_open(cid)
+            return "break"
         sel = self.acc_selected()
         if not sel:
             return "break"
         a = sel[0]
+        if a["protocol"] == "psiphon":
+            self.psiphon_rename(a)
+            return "break"
         with self.tstore.lock:
             snap = json.loads(json.dumps(a))
         res = self.acc_open_dialog(snap)
@@ -352,7 +378,7 @@
             res["id"] = cur["id"]
             if account_key(res) != account_key(cur) or res["extra"] != cur["extra"]:      # سرور عوض شده: نتایج تست قدیمی بی‌اعتبارن
                 res.update(delay_ms=None, last_test=0, speed_down=None, speed_up=None, exit_ip="", country="", isp="",
-                           dns_info="", test_kind="", health_hist=[])
+                           dns_info="", test_kind="", health_hist=[], via_ms=0)
                 if (cur.get("geo") or {}).get("src") == "manual":
                     res["geo"] = cur["geo"]
                 else:
@@ -457,6 +483,17 @@
             self.settings["map_dest_geo"] = v_dest.get()
             self.save_soon()
         ttk.Checkbutton(bar, text="Destination flags", variable=v_dest, command=set_dest).pack(side="left", padx=2)
+        v_me = tk.BooleanVar(value=self.settings.get("geo_me_consent") is True)
+
+        def set_me():                                    # GE1: تنها راه عوض کردن جواب «نه»/«بله»
+            if v_me.get():
+                self.settings["geo_me_consent"] = None
+                v_me.set(self.geo_me_consent())
+                state.update(path=None, sig=None)
+            else:
+                self.settings["geo_me_consent"] = False
+                self.save_soon()
+        ttk.Checkbutton(bar, text="My location", variable=v_me, command=set_me).pack(side="left", padx=2)
         ttk.Button(bar, text="Reset view", command=lambda: reset()).pack(side="left", padx=4)
         me_note = ttk.Label(bar, foreground="#b0502a")
         me_note.pack(side="left", padx=4)
@@ -469,7 +506,11 @@
                 default = self.tstore.data.get("default_account")
                 accts = [dict(a) for a in self.tstore.accounts]
                 me = dict(self.tstore.data.get("geo_me") or {})
-            sig = (show.get(), default, sel, me, self.geo_me_reveal, [(a["id"], a.get("delay_ms"), account_geo(a)) for a in accts])
+                chains = [(c.get("id"), list(c.get("hops") or []), c.get("delay_ms"), c.get("fail_hop"))
+                          for c in self.tstore.data.get("chains") or []]
+            routes = sorted(str(self.tunnel_ref(it)) for it in self.items)      # تغییر مسیر برنامه‌ها = رسم دوباره (CH9/MP16)
+            sig = (show.get(), default, sel, me, self.geo_me_reveal, chains, routes,
+                   [(a["id"], a.get("delay_ms"), account_geo(a)) for a in accts])
             if sig == state["sig"]:
                 return False
             state.update(sig=sig, sel=sel, default=default, me=me)
@@ -592,6 +633,7 @@
             view["drag"] = (e.x, e.y)
             view["moved"] = 0
             cc = cc_at()
+            view["click"] = (e.x, e.y, cc) if cc else None                     # MP16
             if cc:
                 ids = [a["id"] for a in groups[cc][2] if self.acc_tree.exists(a["id"])]
                 self.acc_tree.selection_set(ids)
@@ -615,10 +657,13 @@
                 else:
                     cv.move("all", dx, dy)        # T3.4: جابه‌جایی ارزان؛ رسم کامل بعد از رها کردن
 
-        def release(_e=None):
+        def release(e=None):
             if view["drag"]:
                 view["drag"] = None
                 draw()
+            hit, view["click"] = view.get("click"), None
+            if hit and e is not None and abs(e.x - hit[0]) + abs(e.y - hit[1]) < 5 and hit[2] in groups:
+                self.map_flag_menu(hit[2], groups[hit[2]][2], e.x_root, e.y_root)     # MP16: کلیک (نه کشیدن)
 
         def zoom(e):
             f = 1.25 if e.delta > 0 else 0.8
@@ -694,6 +739,10 @@
             state["path"] = sig
             if not ok:
                 return
+            if self.settings.get("geo_me_consent") is None:       # فقط یک بار؛ جواب ذخیره می‌شود
+                v_me.set(self.geo_me_consent())
+            if self.settings.get("geo_me_consent") is not True:
+                return
             now = time.time()
             if changed or (not (state.get("me") or {}).get("cc") and now - state.get("me_try", 0) > 60):
                 state["me_try"] = now
@@ -722,6 +771,60 @@
         refresh()
         pulse_tick()
         return win
+
+    # ---------- MP16: کلیک روی پرچم نقشه -> بردن یک برنامه به VPN همان کشور ----------
+    def map_flag_menu(self, cc, accs, x_root, y_root):
+        for k, v in {"Auto (best in this country)": "خودکار (بهترین همین کشور)", "Direct (no VPN)": "مستقیم (بدون VPN)",
+                     "(no programs)": "(برنامه‌ای نیست)"}.items():
+            FA_UI.setdefault(k, v)
+        old = getattr(self, "_map_pop", None)
+        if old is not None:
+            old.destroy()                                  # زیرمنوها هم پاک می‌شوند
+        pop = self._map_pop = tk.Menu(self, tearoff=False)
+        accs = accs[:20]
+        ids = {a["id"] for a in accs}
+        auto = group_ref({"id": "geo-" + cc})
+        pop.add_command(label=f"{COUNTRIES[cc][0]} ({cc})", state="disabled")
+        pop.add_separator()
+        if not self.items:
+            pop.add_command(label="(no programs)", state="disabled")
+        for it in self.items:
+            ref = self.tunnel_ref(it)
+            sub = tk.Menu(pop, tearoff=False)
+
+            def add(label, on, target, sub=sub, iid=it["id"]):
+                sub.add_command(label=("\u2713 " if on else "    ") + label,
+                                command=lambda: self.map_route(iid, target, cc, sorted(ids)))
+            for a in accs:
+                add(str(a.get("name") or a.get("address") or "?"), ref == a["id"], a["id"])
+            if len(accs) > 1:
+                add(fa_text("Auto (best in this country)"), ref == auto, auto)
+            sub.add_separator()
+            add(fa_text("Direct (no VPN)"), not ref, "off")
+            mark = "\u2713 " if ref in ids or ref == auto else "    "
+            pop.add_cascade(label=mark + str(it.get("name") or "?"), menu=sub)
+        try:
+            pop.tk_popup(x_root, y_root)
+        finally:
+            pop.grab_release()
+
+    def map_route(self, iid, ref, cc, ids):
+        it = self.get(iid)
+        if not it:
+            return
+        if ref == group_ref({"id": "geo-" + cc}):          # گروه Auto همان کشور (ساخته/به‌روز می‌شود)
+            with self.tstore.lock:
+                groups = self.tstore.data.setdefault("groups", [])
+                g = next((x for x in groups if isinstance(x, dict) and x.get("id") == "geo-" + cc), None)
+                if g is None:
+                    g = {"id": "geo-" + cc, "name": COUNTRIES[cc][0], "source": "", "members": [],
+                         "interval_s": GROUP_DEFAULTS["interval_s"], "tolerance_ms": GROUP_DEFAULTS["tolerance_ms"],
+                         "url": GROUP_DEFAULTS["url"]}
+                    groups.append(g)
+                g["members"] = list(ids)
+            self.tstore.save()
+        self.set_row_tunnel(lambda _it: ref, items=[it])
+        self.update_rows()
 
     def acc_dblclick(self, e):
         if self.acc_tree.identify_region(e.x, e.y) == "cell":
@@ -760,7 +863,8 @@
                 self.tun_status.config(text=fa_text('TCP ping is meaningless for Hysteria2/TUIC/WireGuard (UDP); use Real delay'))
                 return "break"
         targets = [{"id": a["id"], "name": a["name"], "address": a["address"], "port": a["port"],
-                    "was_ok": (a.get("delay_ms") or 0) > 0 or any(health_samples(a))} for a in accts]
+                    "was_ok": (a.get("delay_ms") or 0) > 0 or any(health_samples(a)),
+                    "ovpn": a["extra"].get("ovpn") if a["protocol"] == "openvpn" else None} for a in accts]
         url, tmo = self.test_cfg("test_url"), int(self.test_cfg("test_timeout_ms"))
         tcp_tmo = int(self.test_cfg("tcp_timeout_ms")) / 1000.0
         workers = TCP_PING_WORKERS if kind == "tcp" else max(1, int(self.test_cfg("test_concurrency")))
@@ -774,12 +878,19 @@
 
         def job():
             tags = skipped = clash = None
-            if kind == "real":
+            if kind == "real" and any(t["ovpn"] is None for t in targets):
                 tags, skipped, clash = self.test_core_ready()
+            ovpn_slots = threading.Semaphore(6)      # VG6a: هر تست OpenVPN یک پروسه است
 
             def probe(t, factor):                    # factor = ضریب مهلت (تلاش دوم دو برابر)
                 if kind == "tcp":
                     return tcp_ping(t["address"], t["port"], tcp_tmo * factor)
+                if t["ovpn"] is not None:            # OV4: sing-box موقت و عبور واقعی از تونل
+                    with ovpn_slots:
+                        ms = ovpn_probe(t["ovpn"], t["id"], self._test_cancel)
+                    if ms <= 0:
+                        raise CoreError("timeout")
+                    return ms
                 tag = tags.get(t["id"])
                 if not tag:
                     raise UnsupportedAccount(skipped.get(t["id"], "unsupported"))
@@ -799,7 +910,7 @@
                     except UnsupportedAccount:
                         raise
                     except Exception:
-                        if lost():
+                        if t["ovpn"] is None and lost():
                             raise TestAborted()
                         # اکانتی که قبلا سالم بوده با یک شکست «مرده» نمی‌شود: یک تلاش دیگر با مهلت بیشتر
                         if factor == 2 or not t["was_ok"] or self._test_cancel.is_set():

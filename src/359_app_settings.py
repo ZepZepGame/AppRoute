@@ -207,6 +207,8 @@
                             ).pack(anchor="w")
         self.settings_hint(lf, fa_text('Unchecked: no question; the program uses the default route and the default cooldown.'))
 
+        self.exit_guard_settings(f)                                                     # EG1
+
         lf = self.settings_box(f, "When closing the window")                                # U6
         cur = ("tray" if self.settings.get("close_to_tray") else "ask" if self.settings.get("close_ask") else "exit")
         close_var = tk.StringVar(value=cur)
@@ -453,6 +455,8 @@
                           ("Import tunnel settings...", self.backup_import), ("Open data folder", self.open_data_folder)):
             ttk.Button(row, text=text, command=cmd).pack(side="left", padx=(0, 6))
         self.settings_hint(lf, fa_text('Backup & Restore: full backup (can be encrypted) and restore from daily backups. Export/Import tunnel: only accounts and tunnel settings (readable, unencrypted).'))
+
+        self.storage_ui(f)                                                              # ST10 (387)
 
         lf = self.settings_box(f, "Updates & reports")
         panel = ttk.Frame(lf)

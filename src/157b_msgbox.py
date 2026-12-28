@@ -86,8 +86,8 @@ def msgbox_dialog(root, kind, title, message, parent=None, default=None, icon=No
     dlg.bind("<Control-c>", copy)
     dlg.update_idletasks()
     w, h = dlg.winfo_reqwidth(), dlg.winfo_reqheight()
-    if shown:
-        top = parent.winfo_toplevel()
+    top = parent.winfo_toplevel()
+    if shown and top.winfo_width() >= w and top.winfo_height() >= h // 2:   # WP2: روی نوار باریک Mini جا نگیرد
         x = top.winfo_rootx() + (top.winfo_width() - w) // 2
         y = top.winfo_rooty() + (top.winfo_height() - h) // 3
     else:

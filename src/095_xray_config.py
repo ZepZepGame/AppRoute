@@ -161,24 +161,45 @@ def account_to_xray_outbound(a, tag):
     return o
 
 
-def xray_link(session, a):
-    """اکانت xray -> (outbound از نوع socks برای sing-box, outbound خام Xray). پورت برای هر session ثابت است؛
-    رمز از محتوای outbound ساخته می‌شود تا با تغییر اکانت کانفیگ sing-box هم عوض شود (ری‌استارت هر دو هسته)."""
-    tag = acct_tag(a)
-    xo = account_to_xray_outbound(a, tag)
+def _xray_port(session, key):
+    """پورت محلی ثابت برای هر کلید در طول یک session."""
     ports = session.setdefault("xray_ports", {})
-    if a["id"] not in ports:
+    if key not in ports:
         used = set(ports.values()) | {session["clash_port"], session["mixed_port"]}
         port = free_port()
         while port in used:
             port = free_port()
-        ports[a["id"]] = port
+        ports[key] = port
+    return ports[key]
+
+
+def xray_link(session, a, tag=None):
+    """اکانت xray -> (outbound از نوع socks برای sing-box, outbound خام Xray). پورت برای هر session ثابت است؛
+    رمز از محتوای outbound ساخته می‌شود تا با تغییر اکانت کانفیگ sing-box هم عوض شود (ری‌استارت هر دو هسته)."""
+    key = tag or a["id"]                       # CH3: کپی حلقه‌ی زنجیره پورت جدای خودش را دارد
+    tag = tag or acct_tag(a)
+    xo = account_to_xray_outbound(a, tag)
+    port = _xray_port(session, key)
     pw = hashlib.sha256((session["secret"] + json.dumps(xo, sort_keys=True)).encode("utf-8")).hexdigest()[:32]
-    return {"type": "socks", "tag": tag, "server": "127.0.0.1", "server_port": ports[a["id"]], "version": "5",
+    return {"type": "socks", "tag": tag, "server": "127.0.0.1", "server_port": port, "version": "5",
             "username": "sm", "password": pw}, xo
 
 
-def build_xray_config(links, log_level="warning"):
+def xray_via(session, xo):
+    """CH3: Xray این outbound را از ورودی محلی sing-box (حلقه‌ی قبل) وصل کند. dialerProxy را روی xo می‌گذارد.
+    -> (inbound برای sing-box, outbound کمکی برای Xray)"""
+    tag = "via-" + xo["tag"]
+    port = _xray_port(session, tag)
+    pw = hashlib.sha256((session["secret"] + tag).encode("utf-8")).hexdigest()[:32]
+    st = dict(xo.get("streamSettings") or {})
+    st["sockopt"] = dict(st.get("sockopt") or {}, dialerProxy=tag)
+    xo["streamSettings"] = st
+    return ({"type": "socks", "tag": tag, "listen": "127.0.0.1", "listen_port": port,
+             "users": [{"username": "sm", "password": pw}]},
+            {"tag": tag, "protocol": "socks", "settings": {"address": "127.0.0.1", "port": port, "user": "sm", "pass": pw}})
+
+
+def build_xray_config(links, log_level="warning", extra=()):
     """links = [(socks outbound, xray outbound)] از xray_link. هر inbound فقط به outbound خودش؛ بقیه = block."""
     inbounds, outbounds, rules = [], [{"tag": "block", "protocol": "blackhole"}], []
     for so, xo in links:
@@ -188,6 +209,7 @@ def build_xray_config(links, log_level="warning"):
                                       "accounts": [{"user": so["username"], "pass": so["password"]}]}})
         outbounds.append(xo)
         rules.append({"type": "field", "inboundTag": ["in-" + tag], "outboundTag": tag})
+    outbounds += list(extra)                   # CH3: خروجی‌های dialerProxy
     return {"log": {"loglevel": log_level, "access": "none"}, "inbounds": inbounds, "outbounds": outbounds,
             "routing": {"domainStrategy": "AsIs", "rules": rules}}
 

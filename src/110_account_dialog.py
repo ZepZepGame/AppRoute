@@ -36,6 +36,14 @@ def validate_account(a):
     if p not in TUNNEL_PROTOCOLS:
         errs.append(fa_text('Invalid protocol.'))
         return errs
+    if p == "psiphon":
+        if not (a.get("extra") or {}).get("psiphon_secret"):
+            errs.append(fa_text("Add Psiphon accounts from Add > Psiphon config file."))
+        return errs
+    if p == "openvpn":
+        if not (a.get("extra") or {}).get("ovpn"):
+            errs.append(fa_text("Add OpenVPN accounts from Add > VPN Gate."))
+        return errs
     if not (a.get("address") or "").strip():
         errs.append(fa_text('Address is empty.'))
     try:
@@ -98,7 +106,7 @@ class AccountDialog(tk.Toplevel):
 
         P = lambda: self.vars["protocol"].get()          # noqa: E731
         self._field("basic", "name", "Name")
-        self._field("basic", "protocol", "Protocol", "combo", TUNNEL_PROTOCOLS)
+        self._field("basic", "protocol", "Protocol", "combo", tuple(p for p in TUNNEL_PROTOCOLS if p not in ("psiphon", "openvpn")))
         self._field("basic", "address", "Address")
         self._field("basic", "port", "Port")
         self._field("basic", "uuid", "UUID", show=lambda: P() in ACC_PROTO_UUID)
@@ -337,7 +345,7 @@ TEST_DEFAULTS = {"test_url": "https://www.gstatic.com/generate_204", "test_timeo
                  "speed_upload": False, "speed_up_url": "https://speed.cloudflare.com/__up", "speed_up_mb": 8,
                  "info_url": "https://ipwho.is/", "info_dns": True}
 DNS_CHECK_HOST = "edns.ip-api.com"             # هر بار با یه زیردامنه‌ی تصادفی ۳۲ حرفی تا کش نشه (فقط http)
-UDP_PROTOCOLS = ("hysteria2", "tuic", "wireguard")        # TCP ping برای این‌ها بی‌معنیه (QUIC/UDP)
+UDP_PROTOCOLS = ("hysteria2", "tuic", "wireguard", "psiphon", "openvpn")        # TCP ping برای این‌ها بی‌معنیه (QUIC/UDP)
 TCP_PING_WORKERS = 32
 
 
@@ -439,11 +447,13 @@ def apply_test_result(a, kind, ms, now=None):
     a["last_test"] = now or time.time()
     a["test_kind"] = kind
     if kind == "real":                      # Y16: تاریخچه‌ی Real delay برای تشخیص «ناپایدار»
+        for k in ("via_ms", "via_relay", "via_ts"):      # تست مستقیم تازه جای نتیجه‌ی زنجیره را می‌گیرد
+            a.pop(k, None)
         health_record(a, ms, now)
 
 
 def is_dead(a):
-    return bool(a.get("last_test")) and not (a.get("delay_ms") or 0) > 0
+    return bool(a.get("last_test")) and not (a.get("delay_ms") or 0) > 0 and not (a.get("via_ms") or 0) > 0
 
 
 # ---------- Y16: سلامت اکانت (ناپایدار + نشت IP) ----------
@@ -517,6 +527,8 @@ def account_health(a, real_ip="", real_mask=""):
     exit_ip = str(a.get("exit_ip") or "").strip()
     if exit_ip and real_ip and exit_ip == str(real_ip).strip():
         return "bad", "Leak", "Exit IP is your real IP: this account does not hide you"
+    if (a.get("via_ms") or 0) > 0 and not ((a.get("delay_ms") or 0) > 0 and a.get("test_kind") == "real"):
+        return "warn", "Chain only", "Answers only through another account (chain)"
     if is_dead(a):
         return "bad", "Dead", "The last test failed: no response through this account"
     suspicious, unstable = [], []

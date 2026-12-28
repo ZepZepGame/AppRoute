@@ -1,3 +1,54 @@
+def chain_build(data, refs, by_id, tags, skipped, session, xray_exe, xlinks, vias):
+    """CH2: برای هر زنجیره کپی outbound حلقه‌های دوم به بعد با detour به حلقه‌ی قبل؛ تگ آخر = chain-<id>.
+    حلقه‌ی اول همان outbound خود اکانت است. زنجیره‌ی خراب -> skipped (هرگز direct). -> [(dict, kind)]
+    CH3: حلقه‌ی Xray به جای detour از ورودی محلی via-<tag> به حلقه‌ی قبل می‌رود (به xlinks و vias اضافه می‌شود)."""
+    out = []
+    for ref in refs:
+        c = find_chain(data, ref)
+        hops = list(c.get("hops") or []) if c else []
+        why = chain_check(hops, by_id)[0] if c else "Chain not found"
+        why = fa_text(why) if why else ""
+        if not why and hops[0] not in tags:
+            why = skipped.get(hops[0]) or fa_text("The first hop cannot be used")
+        built, xl, vl = [], [], []
+        if not why:
+            prev = tags[hops[0]]
+            for n, hid in enumerate(hops[1:], 2):
+                a = by_id[hid]
+                tag = ref if n == len(hops) else f"{ref}-h{n}"
+                try:
+                    b = core_pref_apply(a, (data.get("settings") or {}).get("core_pref"), bool(xray_exe))
+                    use_xray = resolve_core(b, bool(xray_exe)) == "xray"
+                    if use_xray:
+                        try:
+                            o, xo = xray_link(session, b, tag)
+                        except UnsupportedAccount:
+                            if b is a:
+                                raise
+                            use_xray = False
+                    if use_xray:
+                        kind = "outbound"
+                        inbound, helper = xray_via(session, xo)
+                        xl.append((o, xo))
+                        vl.append((inbound, {"inbound": [inbound["tag"]], "outbound": prev}, helper))
+                    else:
+                        o, kind = account_to_outbound(a, tag)
+                        o["detour"] = prev
+                except UnsupportedAccount as e:
+                    why = str(e)
+                    break
+                built.append((o, kind))
+                prev = tag
+        if why:
+            skipped[ref] = why
+            continue
+        out += built
+        xlinks += xl
+        vias += vl
+        tags[ref] = ref
+    return out
+
+
 def build_singbox_config(data, mode="live", session=None, apps=None, opts=None):
     """کانفیگ sing-box می‌سازه.
     data = TunnelStore.data؛ mode = 'live' (TUN + قانون برنامه‌ها) | 'test' (فقط mixed + clash، همه‌ی اکانت‌ها، بدون TUN/Admin)؛
@@ -23,6 +74,10 @@ def build_singbox_config(data, mode="live", session=None, apps=None, opts=None):
     if xray_exe is None:
         xray_exe = xray_exe_path() if os.path.isfile(xray_exe_path()) else ""
     xlinks, xhosts = [], []
+    ps_exe = opts.get("psiphon_exe")                   # "" = در دسترس نیست
+    if ps_exe is None:
+        ps_exe = psiphon_exe_path() if psiphon_available() else ""
+    plinks = []
     all_ref = (opts.get("tunnel_all_ref") or "") if live else ""      # P5: Tunnel entire system (اکانت/گروه/manual)
 
     # قانون‌های دلخواه فعال (اندیس در لیست، قانون، مچر)؛ scope = tunneled | apps | all
@@ -77,8 +132,16 @@ def build_singbox_config(data, mode="live", session=None, apps=None, opts=None):
         need = sorted(dict.fromkeys(need), key=str)   # ترتیب ثابت: عوض شدن ترتیب برنامه‌های Running کانفیگ را عوض نکند
     else:
         need = [a["id"] for a in data.get("accounts", [])]
+        need += [chain_ref(c) for c in data.get("chains") or [] if c.get("id")]
     auto_refs = [r for r in need if str(r).startswith(GROUP_PREFIX)]
     need = [r for r in need if r not in auto_refs]
+    chain_refs = [r for r in need if str(r).startswith(CHAIN_PREFIX)]      # CH2
+    need = [r for r in need if r not in chain_refs]
+    for ref in chain_refs:                                 # حلقه‌ی اول outbound خودش را لازم دارد
+        c = find_chain(data, ref)
+        first = (c.get("hops") or [None])[0] if c else None
+        if first in by_id and first not in need:
+            need.append(first)
     for ref in auto_refs:                                  # اعضای گروه‌ها هم outbound لازم دارن
         g = find_group(data, ref)
         for aid in (group_pool(data, g) if g else []):
@@ -88,6 +151,29 @@ def build_singbox_config(data, mode="live", session=None, apps=None, opts=None):
         a = by_id.get(aid)
         if a is None:
             skipped[aid] = fa_text('Account not found')
+            continue
+        if a["protocol"] == "psiphon":
+            try:
+                if not ps_exe:
+                    raise UnsupportedAccount(fa_text("The Psiphon core is not available"))
+                o, ent = psiphon_link(session, a)
+            except UnsupportedAccount as e:
+                skipped[aid] = str(e)
+                continue
+            plinks.append(ent)
+            outbounds.append(o)
+            tags[aid] = o["tag"]
+            continue
+        if a["protocol"] == "openvpn":
+            try:
+                if not live:                 # تست جدا دارد (ovpn_probe)؛ سرور مرده هسته‌ی تست را معطل نکند
+                    raise UnsupportedAccount(fa_text("OpenVPN accounts are tested with the VPN Gate test"))
+                o, kind = account_to_outbound(a)
+            except UnsupportedAccount as e:
+                skipped[aid] = str(e)
+                continue
+            endpoints.append(o)
+            tags[aid] = o["tag"]
             continue
         try:
             b = core_pref_apply(a, (data.get("settings") or {}).get("core_pref"), bool(xray_exe))
@@ -110,6 +196,9 @@ def build_singbox_config(data, mode="live", session=None, apps=None, opts=None):
             continue
         (endpoints if kind == "endpoint" else outbounds).append(o)
         tags[aid] = o["tag"]
+    vias = []                                              # CH3: (inbound, قانون مسیر، outbound کمکی Xray)
+    for o, kind in chain_build(data, chain_refs, by_id, tags, skipped, session, xray_exe, xlinks, vias):     # CH2
+        (endpoints if kind == "endpoint" else outbounds).append(o)
     for ref in auto_refs:
         g = find_group(data, ref)
         members = [tags[i] for i in group_pool(data, g)
@@ -129,10 +218,13 @@ def build_singbox_config(data, mode="live", session=None, apps=None, opts=None):
             outbounds.append(manual_proxy_outbound(mp))
             tags["manual"] = MANUAL_TAG
     lock_extra = []          # Lockdown: برنامه‌هایی که تونلشون قابل استفاده نیست -> reject (نه direct)
+    if live:                 # CH2: زنجیره‌ی خراب بدون Lockdown هم مسدود است و بقیه‌ی تونل کار می‌کند
+        lock_extra = [ap for ap in apps if str(ap.get("account")).startswith(CHAIN_PREFIX) and ap["account"] not in tags]
+        apps = [ap for ap in apps if ap not in lock_extra]
     if live and opts.get("lockdown"):
         dead = [ap for ap in apps if ap.get("account") not in (None, "", "off") and ap.get("account") not in tags]
         if dead:
-            lock_extra = dead
+            lock_extra += dead
             apps = [ap for ap in apps if ap not in dead]
             warnings.append(fa_text('Lockdown: the tunnel of these programs cannot be used and their internet stays blocked: ') +
                             ", ".join(sorted({str(ap.get("id", "?")) for ap in dead})))
@@ -176,6 +268,8 @@ def build_singbox_config(data, mode="live", session=None, apps=None, opts=None):
                 names.append(h.lower())
         if names:
             dns_rules.insert(1, {"domain": sorted(set(names)), "server": "dns-local"})
+    if live and ps_exe:                        # DNS خود هسته‌ی Psiphon محلی (وگرنه بن‌بست)
+        dns_rules.insert(0, {"process_path_regex": [exe_to_regex(ps_exe)], "server": "dns-local"})
     rulesets = {}            # tag -> محتوای rule-set
     used = []                # اکانت‌های (tag) که برنامه دارن
     groups = {}              # key (acct id یا 'manual') -> {"on": [...], "nl": [...]} الگوهای regex
@@ -293,6 +387,9 @@ def build_singbox_config(data, mode="live", session=None, apps=None, opts=None):
         warnings.append(fa_text('A proxy rule has no usable account; the traffic it matches is blocked'))
     rules = [{"action": "sniff"}, {"protocol": "dns", "action": "hijack-dns"},
              {"inbound": ["mixed-in"], "outbound": "proxy-select"}]
+    mixed_ref = str(opts.get("mixed_account") or "")
+    if live and mixed_ref.startswith(CHAIN_PREFIX) and mixed_ref not in tags:      # CH2: هرگز اکانت/مسیر دیگر
+        rules[2] = {"inbound": ["mixed-in"], "action": "reject"}
     for r, m in acct_rules:                       # RA1: پورت پروکسی که به این اکانت وصل است
         if acct_hit(r, opts.get("mixed_account")):
             rules.insert(2, {"type": "logical", "mode": "and", "rules": [{"inbound": ["mixed-in"]}, dict(m)],
@@ -323,6 +420,8 @@ def build_singbox_config(data, mode="live", session=None, apps=None, opts=None):
     if live:
         if xray_exe:          # فاز XR: جلوگیری از حلقه؛ قبل از Block/قفل/Tunnel entire system
             rules.insert(2, {"process_path_regex": [exe_to_regex(xray_exe)], "outbound": "direct"})
+        if ps_exe:            # هسته‌ی Psiphon همیشه direct (بدون حلقه، در Lockdown و Tunnel entire system هم)
+            rules.insert(2, {"process_path_regex": [exe_to_regex(ps_exe)], "outbound": "direct"})
         rules.append({"rule_set": ["apps-always-free"], "outbound": "direct"})           # X3: اول از همه؛ روی Block/قفل/گروه/dir-cover/Tunnel-all غلبه می‌کند
         rules.append({"rule_set": ["apps-block"], "action": "reject"})                    # Offline mode (9C.8)
         public = [{"ip_is_private": True, "invert": True}, {"domain_suffix": LOCAL_DNS_SUFFIXES, "invert": True}]
@@ -355,6 +454,13 @@ def build_singbox_config(data, mode="live", session=None, apps=None, opts=None):
                     conds.append({"network": "udp", "invert": True})
                 rules.append(rule_and(conds, **rule_target(act, None)))
         acct_route("block")             # بستن قبل از «فقط تونل» امن است (هرگز direct نمی‌شود)
+        for i, r, m in custom:          # TR2: قانون‌های بلاک روی ترافیک «فقط تونل»/Lockdown هم اثر دارند
+            scope = r.get("scope") or "tunneled"
+            if r.get("action", "proxy") != "block" or scope == "account":
+                continue
+            head = [{"rule_set": [f"rule-{i}"]}] if scope == "apps" else []
+            for key, _tag in used:
+                rules.append(rule_and(head + [{"rule_set": [f"apps-{key}-st"]}, dict(m)], action="reject"))
         for key, tag in used:       # 9A.1: قبل از همه‌ی استثناها و قانون‌های direct
             if opts.get("tun_udp") is False:
                 rules.append({"network": "udp", "rule_set": [f"apps-{key}-st"], "action": "reject"})
@@ -403,6 +509,7 @@ def build_singbox_config(data, mode="live", session=None, apps=None, opts=None):
             final_tag = all_tag
         else:
             rules.append({"network": ["tcp", "udp"], "action": "reject"})
+    rules[0:0] = [v[1] for v in vias]          # CH3: قبل از sniff/DNS و قانون direct خود xray.exe
     route = {"auto_detect_interface": True, "default_domain_resolver": "dns-local", "rules": rules, "final": final_tag}
     if rule_sets:
         route["rule_set"] = rule_sets
@@ -416,15 +523,17 @@ def build_singbox_config(data, mode="live", session=None, apps=None, opts=None):
     inbounds.append({"type": "mixed", "tag": "mixed-in", "listen": listen, "listen_port": int(session["mixed_port"])})
     for x in inst:                                                              # U19: همیشه فقط روی loopback
         inbounds.append({"type": "mixed", "tag": f"inst-{x['id']}", "listen": "127.0.0.1", "listen_port": int(x["port"])})
+    inbounds += [v[0] for v in vias]
     cfg = {"log": {"level": opts.get("log_level") or "info", "timestamp": True}, "dns": dns, "inbounds": inbounds,
            "outbounds": outbounds, "route": route,
            "experimental": {"clash_api": {"external_controller": f"127.0.0.1:{int(session['clash_port'])}",
                                           "secret": session["secret"]}}}
     if endpoints:
         cfg["endpoints"] = endpoints
-    xcfg = build_xray_config(xlinks, "warning" if live else "info") if xlinks else None
+    xcfg = build_xray_config(xlinks, "warning" if live else "info", [v[2] for v in vias]) if xlinks else None
     return cfg, {"warnings": warnings, "tags": tags, "skipped": skipped, "rulesets": rulesets, "xray": xcfg,
-                 "xray_ids": [xo["tag"][len("acct-"):] for _so, xo in xlinks]}
+                 "psiphon": {"accounts": plinks} if plinks else None,
+                 "xray_ids": [xo["tag"][len("acct-"):] for _so, xo in xlinks if xo["tag"].startswith("acct-")]}
 
 
 def write_config_files(cfg_dir, name, cfg, info):
@@ -437,6 +546,11 @@ def write_config_files(cfg_dir, name, cfg, info):
         atomic_write_json(side, info["xray"], backup=False)
     elif os.path.exists(side):
         os.remove(side)
+    pside = psiphon_sidecar(path)
+    if info.get("psiphon"):
+        atomic_write_json(pside, info["psiphon"], backup=False)
+    elif os.path.exists(pside):
+        os.remove(pside)
     atomic_write_json(path, cfg, backup=False)
     return path
 

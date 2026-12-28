@@ -96,7 +96,36 @@
         self.fix_log("go direct")
         self.connect_stop()
 
-    def fix_show(self, title, text, actions):
+    def fix_programs(self):
+        """ST2: برنامه‌هایی که اکانت‌شان جواب نمی‌دهد (از آخرین بررسی U27)."""
+        bad = set((self.conn_state() or {}).get("bad_tags") or ())
+        if not bad:
+            return []
+        return [it for it in self.items if it["id"] in self.tunnel_live
+                and (self.tunnel_live[it["id"]] if str(self.tunnel_live[it["id"]]).startswith(("manual", CHAIN_PREFIX))
+                     else f"acct-{self.tunnel_live[it['id']]}") in bad]
+
+    def fix_program_list(self, parent, items):
+        """آیکون + نام، مثل پنجره‌ی خروج (370 exit_running_dialog)."""
+        box = ttk.Frame(parent)
+        box.pack(fill="x", pady=(0, 10))
+        tv = ttk.Treeview(box, columns=(), show="tree", height=min(len(items), 8), selectmode="none")
+        tv.column("#0", width=360)
+        tv._imgs = []                                          # نگه داشتن مرجع تصویرها
+        for it in items:
+            size, name = 18, str(it.get("name") or "?")
+            data = (self.icons.get(it.get("icon"), it.get("target"), size)
+                    or self.icons.stand_in(it.get("icon"), it.get("target"), size) or fallback_bgra(size, name))
+            img = tk.PhotoImage(master=tv, data=base64.b64encode(rgba_png(size, size, data)))
+            tv._imgs.append(img)
+            tv.insert("", "end", text=" " + name, image=img)
+        tv.pack(side="left", fill="x", expand=True)
+        if len(items) > 8:
+            sb = ttk.Scrollbar(box, orient="vertical", command=tv.yview)
+            tv.configure(yscrollcommand=sb.set)
+            sb.pack(side="right", fill="y")
+
+    def fix_show(self, title, text, actions, items=()):
         """پنجره‌ی ساده: جمله + دکمه‌های رفع + Close. غیرمودال تا نشانگر/Connect قفل نشود."""
         old = getattr(self, "_fix_win", None)
         try:
@@ -110,6 +139,8 @@
         frm = ttk.Frame(w, padding=14)
         frm.pack(fill="both", expand=True)
         ttk.Label(frm, text=text, wraplength=420, justify="right", anchor="e").pack(fill="x", pady=(0, 10))
+        if items:
+            self.fix_program_list(frm, items)
         bf = ttk.Frame(frm)
         bf.pack(anchor="e")
 
@@ -130,7 +161,7 @@
     def fix_dialog(self):
         st = self.conn_state()
         text = st["msg"] + ("\n" + st["detail"] if st.get("detail") else "")
-        self.fix_show("Fix it", text, self.fix_actions())
+        self.fix_show("Fix it", text, self.fix_actions(), self.fix_programs())
 
     # ---------- Y7: Quick check ----------
     def foreign_core(self, low_tasks, name, ours_running):
