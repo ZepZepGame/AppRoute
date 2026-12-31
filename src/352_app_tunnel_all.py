@@ -39,11 +39,13 @@
         ref = self.tunnel_all_ref()
         return repr((ref, self.tunnel_all_free_apps())) if ref else ""
 
+    FA_UI.setdefault("System tunnel", "تونل کل سیستم")
+
     def tunnel_all_button_sync(self):
-        b = getattr(self, "tun_all_btn", None)
-        if b is not None:
+        var = getattr(self, "v_tunnel_all", None)         # ZH8: کلید کشویی؛ اگر کاربر تأیید نکند برمی‌گردد
+        if var is not None:
             try:
-                b.config(text="System tunnel: ON" if self.settings.get("tunnel_all") else "System tunnel: OFF")
+                var.set(bool(self.settings.get("tunnel_all")))
             except tk.TclError:
                 pass
 

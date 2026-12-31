@@ -684,6 +684,7 @@
             item["notes"] = v["notes"].get().strip()
             item["hotkey"] = hk_txt
             item["proxy"] = dict(PROXY_MODES)[v_proxy.get()]
+            old_tun = item.get("tunnel", "")
             item["tunnel"] = dict(choices)[v_tun.get()]
             item["local_direct"] = bool(v_local.get())
             item["also_proxy"] = bool(v_also.get())            # U28
@@ -712,6 +713,8 @@
             self.save()
             if quick_changes:
                 self.quick_set([item], list(quick_changes.values()))
+            if (new and not self.iso_exe(item)) or (not new and old_tun != item["tunnel"]):
+                self.same_exe_check([item])                     # TT1 (340)
             if new:
                 self.refresh_tree(select=item["id"])
             else:

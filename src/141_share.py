@@ -9,7 +9,7 @@ SHARE_FIELDS = ("id", "name", "protocol", "address", "port", "uuid", "password",
                 "alterId", "network", "headerType", "host", "path", "serviceName", "tls", "sni", "alpn", "fp",
                 "allowInsecure", "pbk", "sid", "spx", "extra", "geo", "group")      # نتیجه‌ی تست و یادداشت فرستاده نمی‌شود
 SHARE_SUB_FIELDS = ("id", "name", "url", "enabled", "ua", "filter", "exclude", "interval_min", "via", "mode",
-                    "used", "total", "expire")
+                    "used", "total", "expire", "reserve")
 SHARE_GROUP_FIELDS = ("id", "name", "source", "members", "primary", "mode", "interval_s", "tolerance_ms", "url")
 SHARE_BROWSERS = ("chrome.exe", "msedge.exe", "brave.exe", "vivaldi.exe", "opera.exe", "firefox.exe")
 SHARE_FLAGS = ("new_window", "incognito", "private", "app_mode", "no_remote")
@@ -283,6 +283,7 @@ def share_apply(store, bundle, auto_all_id=""):
             have[key] = idmap[old] = known[old] = a["id"]
             stat["accounts"] += 1
         refmap.update(idmap)
+        store.hold_reserved()           # اشتراک «ذخیره برای بعد»: اکانت تازه وارد لیست نشود
         for s in store.data["subs"]:
             if s["id"] in submap.values():
                 via = str(s.get("via") or "direct")

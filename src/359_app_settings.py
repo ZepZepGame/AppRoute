@@ -99,6 +99,7 @@
                 self.log(f"settings tab {key}: {type(e).__name__}: {e}")
                 ttk.Label(page, text=f"Error: {e}").pack(padx=10, pady=10)
         self.settings_switches(win)                                  # UI3-6
+        self.settings_wheel_guard(win)                               # RQ2
         bar = ttk.Frame(win)
         bar.pack(fill="x", padx=12, pady=(4, 12))
         ttk.Button(bar, text="Close", command=self.settings_close).pack(side="right")
@@ -113,6 +114,29 @@
         win.minsize(600, 380)
         self.settings_select(tab or getattr(self, "_set_last", None) or "general")
         win.focus_force()
+
+    def settings_wheel(self, e):
+        """RQ2: چرخ ماوس روی کومبو/اسلایدر فقط صفحه را اسکرول کند؛ "break" جلوی تغییر مقدار را می‌گیرد."""
+        try:
+            canvas = self._set_canvases.get(self.settings_cur())
+            if canvas is not None:
+                box = canvas.bbox("all")
+                if box and box[3] - box[1] > canvas.winfo_height():
+                    canvas.yview_scroll(-1 if e.delta > 0 else 1, "units")
+        except (tk.TclError, AttributeError):
+            pass
+        return "break"
+
+    def settings_wheel_guard(self, root):
+        stack = [root]
+        while stack:
+            w = stack.pop()
+            try:
+                stack.extend(w.winfo_children())
+                if w.winfo_class() in ("TCombobox", "TSpinbox", "Spinbox", "TScale", "Scale"):
+                    w.bind("<MouseWheel>", self.settings_wheel)
+            except tk.TclError:
+                pass
 
     def settings_switches(self, root):
         """UI3-6: تیک‌های روشن/خاموش Settings به شکل سوییچ (استایل در 157a)."""
@@ -181,6 +205,12 @@
                                ("Start cooldown when a program closes by itself", self.o_autocd, self.apply_options),
                                ("Start with Windows (minimized)", self.o_autostart, self.apply_autostart)):
             ttk.Checkbutton(lf, text=text, variable=var, command=cmd).pack(anchor="w")
+        FA_UI.setdefault("Open directly in Mini when the program starts", "هنگام اجرای برنامه مستقیم در حالت Mini باز شود")
+        sm = tk.BooleanVar(value=bool(self.settings.get("start_in_mini", False)))
+        ttk.Checkbutton(lf, text="Open directly in Mini when the program starts", variable=sm,
+                        command=lambda: (self.settings.__setitem__("start_in_mini", bool(sm.get())), self.save_soon())
+                        ).pack(anchor="w")
+        self.layoutfix_settings(lf)                                                     # LF1 (390)
         mm = tk.BooleanVar(value=bool(self.settings.get("mini_on_minimize", True)))      # W6
         ttk.Checkbutton(lf, text="Minimize button opens Mini", variable=mm,
                         command=lambda: (self.settings.__setitem__("mini_on_minimize", bool(mm.get())), self.save_soon())
@@ -201,7 +231,7 @@
 
         lf = self.settings_box(f, "When adding a program")
         for key, label in (("ask_tunnel_add", "Ask whether to use the tunnel"), ("ask_cooldown_add", "Ask whether to have a cooldown")):
-            av = tk.BooleanVar(value=bool(self.settings.get(key, True)))
+            av = tk.BooleanVar(value=bool(self.settings.get(key, DEFAULT_SETTINGS[key])))
             ttk.Checkbutton(lf, text=label, variable=av,
                             command=lambda k=key, v=av: (self.settings.__setitem__(k, bool(v.get())), self.save_soon())
                             ).pack(anchor="w")
@@ -304,10 +334,49 @@
 
         self.settings_health(f)
 
+        if tor_bundled():
+            self.tor_bridge_settings(f)
+
         lf = self.settings_box(f, "App lock")
         panel = ttk.Frame(lf)
         panel.pack(fill="x")
         self._set_apply.append(self.lock_panel(panel, win))
+
+    def tor_bridge_settings(self, f):
+        """TO10/TO11: خط‌های پل Tor (WebTunnel و obfs4، هر پل یک خط). خط پل هرگز لاگ نشود (R6)."""
+        for en, fa in (("Saved. Tor uses these bridges the next time it connects: {n}", "ذخیره شد. در اتصال بعدی از این پل‌ها استفاده می‌شود: {n}"),
+                       ("Lines left out because they are not valid: {bad}", "خط‌های نادرست کنار گذاشته شدند: {bad}"),
+                       ("Only needed when Tor cannot connect directly from here. Paste WebTunnel or obfs4 bridge lines, "
+                        "one bridge per line (for example from bridges.torproject.org); they are never written to the log.",
+                        "فقط وقتی لازم است که اتصال مستقیم ممکن نباشد. خط‌های پل را بچسبانید؛ هر پل در یک خط. خط پل هرگز در گزارش نوشته نمی‌شود.")):
+            FA_UI.setdefault(en, fa)
+        lf = self.settings_box(f, "Tor bridge")
+        e = tk.Text(lf, width=70, height=5, wrap="none", undo=True)
+        e.insert("1.0", tor_bridge_load())
+        e.pack(fill="x", expand=True)
+        status = ttk.Label(lf, style="Dim.TLabel")
+        status.pack(anchor="w", pady=(4, 0))
+
+        def save(_e=None):
+            if not e.winfo_exists():
+                return
+            text = e.get("1.0", "end-1c")
+            good, bad = tor_bridge_split(text)
+            if good or not bad:                 # فقط خط خراب = پل‌های قبلی پاک نشوند
+                tor_bridge_save(text)
+            msg = []
+            if good:
+                msg.append(fa_text("Saved. Tor uses these bridges the next time it connects: {n}").format(n=len(good)))
+            elif not bad:
+                msg.append(fa_text('Saved. Tor connects directly (no bridge).'))
+            if bad:
+                msg.append(fa_text("Lines left out because they are not valid: {bad}").format(bad=", ".join(map(str, bad))))
+            status.config(text="\n".join(msg))
+        e.bind("<FocusOut>", save)
+        self._set_apply.append(save)
+        self.settings_hint(lf, fa_text(
+            "Only needed when Tor cannot connect directly from here. Paste WebTunnel or obfs4 bridge lines, "
+            "one bridge per line (for example from bridges.torproject.org); they are never written to the log."))
 
     def settings_health(self, f):
         """L3: آستانه‌های سلامت اکانت (HEALTH_* در 110)؛ ذخیره با Enter، خروج از کادر یا بستن پنجره."""

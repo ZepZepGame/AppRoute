@@ -114,7 +114,7 @@
         prefixes, problem = [], ""
         for n in range(1, len(hops) + 1):
             if n == 1:
-                err = "OpenVPN accounts cannot be used in a chain" if accts[hops[0]]["protocol"] == "openvpn" else ""
+                err = ""                                 # VG6c: OpenVPN هم حلقه‌ی اول می‌شود
             else:
                 err = chain_check(hops[:n], accts)[0]
             if err:
@@ -142,7 +142,8 @@
             self.chain_hop_finish(hops)
             return
         url, tmo = self.test_cfg("test_url"), int(self.test_cfg("test_timeout_ms"))
-        chains = [{"id": f"live{len(p)}", "name": "live", "hops": list(p)} for p in prefixes if len(p) > 1]
+        # حلقه‌ی تنها هم می‌آید (رد می‌شود، ولی کانفیگ تست اکانت OpenVPN آن را می‌سازد)
+        chains = [{"id": f"live{len(p)}", "name": "live", "hops": list(p)} for p in prefixes]
         info_url = self.test_cfg("info_url")
         self._test_busy = True
         self._test_cancel.clear()
@@ -212,7 +213,22 @@
                 if a is not None and (a.get("geo") or {}).get("src") != "manual":
                     a["geo"] = {"cc": cc, "lat": info.get("lat"), "lon": info.get("lon"), "src": "exit", "ts": int(time.time())}
             self.tstore.save()
+        if ms > 0 and len(p) > 1:
+            self.chain_hop_record(p, ms)
         self.chain_hop_show()
+
+    def chain_hop_record(self, p, ms):
+        """اکانتی که هیچ پینگ موفقی ندارد و پشت زنجیره جواب داد: پینگ زنجیره و واسطه(ها) در تب اکانت‌ها ثبت شود."""
+        with self.tstore.lock:
+            a = self.tstore.get_account(p[-1])
+            if a is None or (a.get("delay_ms") or 0) > 0 or (a.get("via_ms") or 0) > 0:
+                return
+            a.update(via_ms=int(ms), via_relay=p[-2], via_hops=list(p[:-1]), via_ts=int(time.time()))
+            self.acc_msg.pop(p[-1], None)
+        self.tstore.save()
+        if not getattr(self, "_acc_refresh_pending", False):
+            self._acc_refresh_pending = True
+            self.after(self._acc_gap, self._acc_refresh_later)
 
     def chain_hop_finish(self, hops):
         """پیام نتیجه؛ اگر فرم با زنجیره‌ی ذخیره‌شده یکی است نتیجه در آن هم ثبت می‌شود."""

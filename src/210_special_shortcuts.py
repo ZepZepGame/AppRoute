@@ -209,7 +209,27 @@ def clone_vscode_user(src_root, dst_root):
     return stat[0], stat[1]
 
 
-def clone_app_tree(src, dst, copy_budget=1536 * 1048576, small=20 * 1048576):
+CLONE_BUDGET = 1536 * 1048576
+
+
+def clone_copy_size(src, hardlink, small=20 * 1048576, limit=CLONE_BUDGET):
+    """TT4: حجم تقریبی کپی clone_app_tree (hardlink = هم‌درایو: فایل‌های بزرگ کپی نمی‌شوند). بعد از عبور از limit متوقف می‌شود."""
+    total = 0
+    for root, _dirs, files in os.walk(src):
+        for name in files:
+            try:
+                size = os.path.getsize(os.path.join(root, name))
+            except OSError:
+                continue
+            if hardlink and size >= small:
+                continue
+            total += size
+            if total > limit:
+                return total
+    return total
+
+
+def clone_app_tree(src, dst, copy_budget=CLONE_BUDGET, small=20 * 1048576):
     """U21: کپی پوشهٔ برنامه به dst تا مسیر exe منحصربه‌فرد شود. فایل بزرگ (>= small) hardlink (هم‌درایو، بدون مصرف دیسک)،
     وگرنه کپی (فایل‌های کوچک ممکن است config/دیتا باشند و نباید با اصل مشترک شوند). حد بودجهٔ کپیِ واقعی را رد کند؛
     خطا = OSError. -> (hardlink, copy, copied_bytes)"""

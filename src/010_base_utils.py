@@ -221,14 +221,14 @@ def set_dpi_awareness():
 DPI_AWARE = set_dpi_awareness()
 NO_WINDOW = 0x08000000 if IS_WIN else 0
 
-APP_VERSION = "2.4"
+APP_VERSION = "2.5"
 APP_DIR = app_dir()
 SM_DIR = os.path.join(DATA_ROOT, "sm_data")      # داده‌های زمان اجرا: tunnel.json / ai.json / core / cfg / logs
 
 COLORS = {"running": "#9be29b", "cooldown": "#f4a1a1", "soon": "#fff08a", "idle": "#ffffff"}
 LABELS = {"running": "● Running", "cooldown": "● Cooldown", "soon": "● Ends < 2 min", "idle": "Idle"}
 
-DEFAULT_SETTINGS = {"ask_tunnel_add": True, "ask_cooldown_add": True, "mini_order": {}, "default_is_account": False, "ui_mode": "advanced", "ks_mode": "block", "stop_idle": True, "traffic_monitor": True, "topmost": False, "beep": True, "auto_cooldown": False, "geometry": "1000x720",
+DEFAULT_SETTINGS = {"ask_tunnel_add": True, "ask_cooldown_add": False, "mini_order": {}, "mini_tr_sort": "active", "default_is_account": False, "ui_mode": "advanced", "ks_mode": "block", "stop_idle": True, "traffic_monitor": True, "topmost": False, "beep": True, "auto_cooldown": False, "geometry": "1000x720",
                     "hidden_cols": [], "proxy_on": False, "proxy_type": "socks5", "proxy_host": "",
                     "proxy_port": "", "proxy_strict": True, "proxy_cover_dir": True,
                     # موتور پروکسی: builtin (تونل داخلی، پیش‌فرض) یا legacy (env + آرگومان + فایروال)
@@ -251,13 +251,22 @@ DEFAULT_SETTINGS = {"ask_tunnel_add": True, "ask_cooldown_add": True, "mini_orde
                     # P5: Tunnel entire system (پیش‌فرض خاموش)؛ ref خالی = اکانت default یا Auto best-ping
                     "tunnel_all": False, "tunnel_all_ref": "",
                     # P6: System proxy ویندوز: off | proxy | pac؛ sysproxy_last = آخرین آدرس اعمال‌شده (برای پاک‌سازی بعد از کرش)
-                    "sysproxy": "off", "sysproxy_last": "",
+                    "sysproxy": "off", "sysproxy_last": "", "sysproxy_prev": None,
+                    # این‌ها قبلا با هر اجرا گم می‌شدند (load کلید بیرون از این دیکشنری را دور می‌ریزد)
+                    "autostart": False, "open_on_primary": False, "icon_flag": True, "connect_default_asked": False,
+                    "qc_startup": True, "qc_ignore": [], "via_last": "",
+                    "arranged": False, "custom_order": [], "sort_key": None, "sort_dir": "asc",
                     # Q5: بازه‌ی delay دوره‌ای اکانت‌های فعال (دقیقه)؛ 0 = خاموش
                     "active_delay_min": 5,
                     # ST10: پاک‌کردن خودکار کش وقتی داده‌ها بیشتر از این (مگابایت) شد؛ 0 = خاموش
                     "storage_auto_mb": 0,
                     # GE1: اجازه‌ی درخواست بیرونی موقعیت خود / پرچم مقصد؛ None = هنوز پرسیده نشده
-                    "geo_me_consent": None, "map_dest_geo": None}
+                    "geo_me_consent": None, "map_dest_geo": None,
+                    # رفتار باز شدن: start_in_mini = هر اجرا (دستی یا استارت‌آپ) مستقیم Mini
+                    # (load فقط کلیدهای همین دیکشنری را نگه می‌دارد)
+                    "start_in_mini": False, "mini_on_minimize": True, "auto_connect": False, "force_last": {}, "force_kinds": [], "force_noacct": False,
+                    # LF: تبدیل چیدمان کیبورد با Shift+Click؛ lang = شناسه‌ی زبان ویندوز
+                    "layoutfix_enabled": False, "layoutfix_combo": "shift+left", "layoutfix_hotkey": "Ctrl+Alt+K", "layoutfix_lang_a": 0, "layoutfix_lang_b": 0}
 
 # حالت پروکسی هر برنامه: "" = طبق تنظیم کلی | on = همیشه | off = هیچ‌وقت
 PROXY_MODES = [("Follow global setting", ""), ("Always use proxy", "on"), ("Never use proxy", "off")]

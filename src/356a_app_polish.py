@@ -1,7 +1,9 @@
     # ---------- UI3-4/UI3-5/UI3-7: آیکون کلیدهای اصلی، رنگ نرم منو، انیمیشن کوتاه تب ----------
     # آیکون‌ها در خود برنامه کشیده می‌شوند (بدون فایل و کتابخانه)؛ هر آیکون یک PhotoImage است که با تعویض تم از نو رنگ می‌شود.
     ICON_LABELS = (("restart", "restart"), ("start", "play"), ("stop", "stop"), ("add", "plus"),
-                   ("refresh", "restart"), ("update", "restart"), ("delete", "cross"), ("remove", "cross"))
+                   ("refresh", "restart"), ("update", "restart"), ("delete", "cross"), ("remove", "cross"),
+                   ("kill", "stop"), ("reset", "restart"))
+    DANGER_WORDS = ("kill", "delete", "remove")          # ZH6: دکمه‌ی قرمز
 
     @staticmethod
     def icon_hit(kind, x, y):
@@ -30,24 +32,26 @@
                 if cover > 0.15:
                     img.put(mix(under, color, cover), to=(px, py))
 
-    def icon_images(self, kind, accent):
+    def icon_images(self, kind, accent, danger=False):
         """-> (عادی, خاموش)؛ کش بر اساس نوع و نوع دکمه، رنگ‌ها با تم فعلی."""
         pal = self._pal
         cache = self.__dict__.setdefault("_btn_icons", {})
         k = max(1.0, self.winfo_fpixels("1i") / 96.0)
         size = int(round(14 * k))
-        under = pal["accent"] if accent else pal["surface2"]
-        color = pal["accent_fg"] if accent else pal["fg"]
+        quiet = mix(pal["bg"], pal["surface2"], 0.7)
+        under = DANGER_BG if danger else pal["accent"] if accent else quiet
+        color = "#ffffff" if danger else pal["accent_fg"] if accent else pal["fg"]
+        slot = (kind, "danger" if danger else accent)
         want = (color, under, pal["dim"])
-        entry = cache.get((kind, accent))
+        entry = cache.get(slot)
         if entry is None:
             # یک ستون خالی سمت راست = فاصله تا متن
-            entry = cache[(kind, accent)] = [None, tk.PhotoImage(master=self, width=size + 4, height=size),
+            entry = cache[slot] = [None, tk.PhotoImage(master=self, width=size + 4, height=size),
                                              tk.PhotoImage(master=self, width=size + 4, height=size)]
         if entry[0] != want:
             entry[0] = want
             self.icon_paint(entry[1], kind, color, under, size)
-            self.icon_paint(entry[2], kind, pal["dim"], pal["surface2"], size)
+            self.icon_paint(entry[2], kind, pal["dim"], quiet, size)
         return entry[1], entry[2]
 
     def icon_kind(self, text):
@@ -77,8 +81,15 @@
                     continue
                 if str(w.cget("image")) and not getattr(w, "_icon_kind", None):
                     continue                                # دکمه‌ای که تصویر خودش را دارد
-                accent = str(w.cget("style")) == "Accent.TButton"
-                img, off = self.icon_images(kind, accent)
+                style = str(w.cget("style"))
+                accent = style.endswith("Accent.TButton")
+                raw = str(w.cget("text")).strip()
+                fn = globals().get("en_text")
+                word = str(fn(raw) if fn else raw).split()[0].strip(".…:").lower()
+                danger = w.winfo_class() == "TButton" and not accent and word in self.DANGER_WORDS
+                if danger:
+                    w.configure(style="Danger.TButton")
+                img, off = self.icon_images(kind, accent, danger)
                 w._icon_kind = kind
                 w.configure(image=(img, "disabled", off), compound="left")
             except tk.TclError:

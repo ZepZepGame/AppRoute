@@ -1,3 +1,27 @@
+MINI_TR_SORTS = (("active", "Active now"), ("speed", "Current speed"), ("today", "Today's usage"),
+                 ("total", "Total usage"), ("name", "Name"), ("fixed", "Fixed order"))
+
+
+def mini_tr_order(rows, mode):
+    """ترتیب برنامه‌های نوار Mini در تب Traffic (تابع خالص): ردیف‌های traffic_rows -> کلیدها."""
+    def used(r):
+        return (r["sd"] + r["su"] >= 1 or r["conns"] or r["session"] or r["today"]
+                or r["status"] in ("Guarded", "Blocked", "Direct") or (mode == "total" and r["total"]))
+
+    def rank(r):
+        speed, name = r["sd"] + r["su"], r["name"].lower()
+        if mode == "speed":
+            return (-speed, -r["session"], name)
+        if mode == "today":
+            return (-r["today"], -r["session"], name)
+        if mode == "total":
+            return (-r["total"], name)
+        if mode == "name":
+            return (name,)
+        return (speed < 1, not r["conns"], -r["session"], -r["today"], name)      # active
+    return [r["key"] for r in sorted((r for r in rows if used(r)), key=rank)]
+
+
 # ---------- M6.2/M6.3: نوار چیپ/کاشی متنی برای تب Tunnel و Traffic در Mini ----------
 class MiniStrip(MiniTiles):
     """ردیف (یا ستون) آیتم‌های هم‌اندازه: آیکون اختیاری + حداکثر دو خط متن.
@@ -7,6 +31,7 @@ class MiniStrip(MiniTiles):
     مختصات/رویدادها را از MiniTiles می‌گیرد (چرخ موس، tooltip، حالت عمودی)."""
 
     dock = False                    # N3: چیپ‌ها بزرگ‌نمایی ندارند
+    pan = False                     # True: درگ = اسکرول لیست (تب Traffic)، نه جابه‌جایی
 
     def __init__(self, master, app, theme, edge, dpi, items_fn, span, on_click, on_menu, tip_fn=None):
         super().__init__(master, app, theme, edge, dpi)
@@ -85,8 +110,16 @@ class MiniStrip(MiniTiles):
         self.app._mini_wd = None
         if self._press is None:
             self.app.mini_wd_press(e)               # U32: جای خالی = درگ خود پنجره‌ی Mini
-        self._sdrag = ({"key": self._press, "x": e.x, "y": e.y, "on": False}
-                       if self._press is not None and self.order_name else None)
+        self._sdrag = ({"key": self._press, "x": e.x, "y": e.y, "on": False, "off": self.offset}
+                       if self._press is not None and (self.order_name or self.pan) else None)
+
+    def on_mid_press(self, e):
+        """دکمه‌ی وسط + کشیدن = جابه‌جایی چیپ (در تب Traffic درگ چپ همان اسکرول می‌ماند)."""
+        self.hide_tip()
+        self.app._mini_wd = None
+        self._press, key = None, self.at(e)
+        self._sdrag = ({"key": key, "x": e.x, "y": e.y, "on": False, "off": self.offset, "mid": True}
+                       if key is not None and self.order_name else None)
 
     def on_drag(self, e):
         if self.app.mini_wd_motion(e):              # U32: درگ پنجره، نه جابه‌جایی چیپ
@@ -100,6 +133,10 @@ class MiniStrip(MiniTiles):
             d["on"], self._press = True, None            # درگ کلیک حساب نمی‌شود
             self.configure(cursor="fleur")
             self.hide_tip()
+        if self.pan and not d.get("mid"):                # لیست همراه موس کشیده می‌شود (redraw حد را نگه می‌دارد)
+            self.offset = d["off"] - ((e.y - d["y"]) if self.vertical else (e.x - d["x"]))
+            self.redraw()
+            return None
         self.drag_scroll(e)
         self.drag_ghost(e, d["key"])
         self.drag_mark(self.slot_at(e))
@@ -155,6 +192,8 @@ class MiniStrip(MiniTiles):
         self.configure(cursor="")
         self.drag_clear()
         if d and d["on"]:
+            if self.pan and not d.get("mid"):
+                return
             self.app.mini_reorder(self.order_name, d["key"], self.slot_at(e))
             return
         if key is not None and key == self.at(e):

@@ -328,7 +328,21 @@
                 messagebox.showerror("Tunnel", str(res), parent=self)
             elif what != "Stop":
                 self.killswitch_release()
+            self.core_toggle_sync(self.core.running())          # متن کلید بدون انتظار برای tick عوض شود
         self.run_bg(fn, done)
+        self.core_toggle_sync(self.core.running())              # حین کار غیرفعال
+
+    def core_toggle_sync(self, run):
+        """کلید تکی Start/Stop: متن و آیکون از وضعیت هسته؛ کلیک همان کاری را می‌کند که روی کلید نوشته شده."""
+        what = "Stop" if run else "Start"
+        b = self.core_btns["Toggle"]
+        b.configure(text=what)
+        if what != self._core_what:
+            self._core_what = what
+            self.button_icons(b)
+        state = ["disabled"] if self._core_busy else ["!disabled"]
+        b.state(state)
+        self.core_btns["Restart"].state(["disabled"] if self._core_busy or not run else ["!disabled"])
 
     _sig_next = 0.0
 
@@ -345,8 +359,7 @@
                 run = self.core.running()
                 self.core_lbl.config(text=self.core_short_text(run))
                 self.sys_rules_sync()
-                for k, b in self.core_btns.items():
-                    b.state(["disabled"] if self._core_busy or run == (k == "Start") else ["!disabled"])
+                self.core_toggle_sync(run)
                 if time.monotonic() >= self._sig_next:           # با هزاران اکانت این بررسی گران است: فاصله متناسب با هزینه
                     t0 = time.monotonic()
                     sig = self.acc_sig()
@@ -805,8 +818,29 @@
         if grp is None:
             return
         bar, want = self.bar, bool(self.tree.selection())  # FIX: grp.master همیشه خود WrapBar نبود
+        if want and getattr(self, "btn_route", None) is not None:
+            self.sel_buttons_sync()
         if (grp in bar._hidden) == want:                  # فقط وقتی وضعیت عوض شده
             bar.set_group_visible(grp, want)
+
+    FA_UI.setdefault("Connect with VPN", "اتصال با وی‌پی‌ان")
+    FA_UI.setdefault("Direct connection", "اتصال مستقیم")
+
+    def sel_buttons_sync(self):
+        """Start فقط وقتی برنامه‌ی انتخابی بسته است، Kill فقط وقتی باز است؛ متن کلید مسیر = کاری که انجام می‌دهد."""
+        items = self.selected_items()
+        running = [self.states.get(it["id"]) == "running" for it in items]
+        show = (not all(running), any(running)) if items else (True, True)
+        if show != self._sel_show:
+            self._sel_show = show
+            self.btn_start.pack_forget()
+            self.btn_kill.pack_forget()
+            for b, on in ((self.btn_start, show[0]), (self.btn_kill, show[1])):
+                if on:
+                    b.pack(side="left", padx=3, before=self.btn_reset)
+        vpn = {bool(self.tunnel_ref(it)) for it in items}
+        self.btn_route.configure(text="Direct connection" if vpn == {True} else
+                                 "Connect with VPN" if vpn == {False} else "VPN / Direct")
 
     def build_programs_tab(self, parent):
         self.status_line_build(parent)                        # N14 (373): وضعیت ساده بالای صفحه
@@ -829,17 +863,19 @@
             return b
 
         group()
+        self.connect_grp = grp[0]                             # در Advanced بعد از اتصال پنهان می‌شود (connect_sync)
         self.connect_btn = btn("Connect", self.connect_toggle, "One-click connect: picks a healthy account and starts the core (a copied link is added too)", "Accent.TButton")   # Y4
         group()
-        btn("＋ Add", self.add_panel, "Add a program, tunnel or shortcut (you can also drop files)")   # N15: دومین کلید برنامه (بعد از Connect)
+        btn("Add", self.add_panel, "Add a program, tunnel or shortcut (you can also drop files)", "Add.TButton")   # N15: دومین کلید برنامه (بعد از Connect)
         self.add_menu = tk.Menu(grp[0], tearoff=0)            # N9: کارها داخل پنل Add هستند
         self.fill_add_menu()                                  # Y3: محتوا بسته به Simple/Advanced (363)
         group()
         self.sel_actions_grp = grp[0]                         # N15: فقط وقتی حداقل یک ردیف انتخاب شده دیده می‌شود (sel_actions_sync)
-        btn("Start ▶", self.start_selected, "Start the selected program (warns if it is in cooldown)", "Accent.TButton")
-        btn("Kill ■", self.kill_selected, "Close the selected program and start its cooldown")
-        btn("↺ Reset timer", self.reset_cooldown, "Reset the cooldown timer of the selected programs")
-        btn("VPN / Direct", self.route_toggle, "One click: send the selected program through the VPN or directly")   # N13
+        self.btn_start = btn("Start", self.start_selected, "Start the selected program (warns if it is in cooldown)", "Accent.TButton")
+        self.btn_kill = btn("Kill", self.kill_selected, "Close the selected program and start its cooldown")
+        self.btn_reset = btn("Reset timer", self.reset_cooldown, "Reset the cooldown timer of the selected programs")
+        self.btn_route = btn("VPN / Direct", self.route_toggle, "One click: send the selected program through the VPN or directly")   # N13
+        self._sel_show = (True, True)
         bar.set_group_visible(self.sel_actions_grp, False)
         self.v_view = tk.StringVar(value=self.settings.get("view_mode", "table"))
         self.v_icon_size = tk.StringVar(value=self.settings.get("icon_size", "medium"))
@@ -875,7 +911,7 @@
         self.tree.bind("<MouseWheel>", lambda e: self.close_editor(True), add="+")
         self.tree.bind("<Shift-MouseWheel>", self.tree_hscroll)
         for key in ("Home", "End", "Prior", "Next"):
-            self.tree.bind(f"<{key}>", lambda e, k=key: self.tree_nav(k))
+            self.tree.bind(f"<{key}>", lambda e, k=key: None if e.state & 0x1 else self.tree_nav(k))   # Shift = انتخاب بازه (226)
         self.tree.bind("<ButtonPress-1>", self.dnd_press, add="+")
         self.tree.bind("<B1-Motion>", self.dnd_motion)
         self.tree.bind("<ButtonRelease-1>", self.dnd_release)
@@ -884,6 +920,7 @@
         self.tree.bind("<Leave>", self.row_hover_leave, add="+")
         self.tree.bind("<Delete>", lambda e: self.delete_item())
         self.tree.bind("<F2>", lambda e: self.edit_item())
+        self.tree.bind("<Return>", lambda e: (self.start_selected(), "break")[1])      # TB3
         self.tree.bind("<Alt-Up>", lambda e: self.move_selected(-1))
         self.tree.bind("<Alt-Down>", lambda e: self.move_selected(1))
         self.tree.bind("<Control-KeyPress>", self.tree_ctrl)

@@ -553,7 +553,8 @@
             "A backup of each file is made first. Continue?": "اول از هر فایل پشتیبان گرفته می‌شود. ادامه؟",
             "Also copy their settings values (userConfig and env)? They can contain keys and passwords.":
                 "مقدارهای تنظیمات (userConfig و env) هم کپی شود؟ ممکن است کلید و رمز داشته باشند.",
-            "Not installed in {0}: {1}": "روی {0} نصب نیست: {1}"}.items():
+            "Not installed in {0}: {1}": "روی {0} نصب نیست: {1}",
+            "MCP servers to be added to {0}: {1}": "این سرورهای MCP به {0} اضافه می‌شوند: {1}"}.items():
         FA_UI.setdefault(_k, _v)
 
     def cfc_targets(self, src):
@@ -589,6 +590,37 @@
                         env.setdefault(name, spec["env"])
         return ext, env
 
+    def cfc_specs(self, src):
+        """{نام سرور: تعریف کامل} از تنظیمات و فایل خاموش‌ها (هرگز لاگ نمی‌شود)."""
+        specs = {}
+        for base in self.cfs_data_dirs(src):
+            for fname in (self.CFM_OFF, self.CFM_CONFIG):      # تعریف روشن مقدم است
+                try:
+                    servers = self.cfm_servers(os.path.join(base, fname))[1]
+                except (OSError, ValueError):
+                    continue
+                specs.update({n: s for n, s in servers.items() if isinstance(s, dict)})
+        return specs
+
+    def cfc_add(self, it, specs, with_env):
+        """سرورهایی که مقصد ندارد به تنظیماتش اضافه می‌شوند. False = پوشه‌ی داده‌ای ندارد."""
+        have = self.cfm_list(it)
+        new = {n: dict(s) for n, s in specs.items() if n not in have}
+        if not new:
+            return True
+        if not with_env:
+            for spec in new.values():
+                spec.pop("env", None)
+        dirs = self.cfs_data_dirs(it)
+        bases = ([d for d in dirs if os.path.isfile(os.path.join(d, self.CFM_CONFIG))]
+                 or [d for d in dirs if os.path.isdir(d)])
+        for base in bases:
+            path = os.path.join(base, self.CFM_CONFIG)
+            data, servers = self.cfm_servers(path)
+            data["mcpServers"] = {**new, **servers}            # تعریف موجود مقصد بازنویسی نمی‌شود
+            atomic_write_json(path, data)
+        return bool(bases)
+
     def cfc_backup(self, it):
         paths = [p for _n, ps in self.cfx_list(it).values() for p in ps]
         paths += [os.path.join(b, f) for b in self.cfs_data_dirs(it) for f in (self.CFM_CONFIG, self.CFM_OFF)]
@@ -596,26 +628,174 @@
             if os.path.isfile(path):
                 shutil.copy2(path, path + ".approute.copy.bak")
 
-    def cfc_apply(self, targets, changes, values):
-        """پشتیبان -> روشن/خاموش -> (با تایید جدا) مقدارها. -> نام مقصدهایی که تغییر نکردند."""
+    for _k, _v in {
+            "These differ from {0}. Untick what should not change.":
+                "این‌ها با {0} فرق دارند. تیک هر چیزی را که نباید عوض شود بردار.",
+            "(on)": "(روشن)", "(off)": "(خاموش)",
+            "will be turned on": "روشن می‌شود", "will be turned off": "خاموش می‌شود",
+            "will be added": "اضافه می‌شود", "will be added (off)": "اضافه می‌شود (خاموش)",
+            "settings values will be replaced": "مقدارهای تنظیماتش جایگزین می‌شود",
+            "No on/off differences.": "تفاوتی در روشن/خاموش بودن نیست.",
+            "All accounts are already the same.": "همه‌ی اکانت‌ها از قبل یکسان‌اند.",
+            "Also copy their settings values (userConfig and env). They can contain keys and passwords.":
+                "مقدارهای تنظیمات (userConfig و env) هم کپی شود. ممکن است کلید و رمز داشته باشند.",
+            "A backup of each file is made first.": "اول از هر فایل پشتیبان گرفته می‌شود.",
+            "Nothing is ticked.": "هیچ موردی تیک ندارد."}.items():
+        FA_UI.setdefault(_k, _v)
+
+    def cfc_diff(self, targets, exts, changes, values):
+        """فقط تفاوت‌ها: [(مقصد، [(نوع، کلید، نام، توضیح، فقط‌مقدار؟)])]. مقدارها مقایسه می‌شوند ولی نمایش داده نمی‌شوند."""
+        out = []
+        for it in targets:
+            found, servers = self.cfx_list(it), self.cfm_list(it)
+            mine = self.cfc_values(it)
+            rows = []
+            for kind in ("ext", "mcp"):
+                i = 0 if kind == "ext" else 1
+                for key, state in changes[kind].items():
+                    if kind == "ext" and key not in found:        # افزونه‌ی نصب‌نشده قابل کپی نیست
+                        continue
+                    name = exts[key][0] if kind == "ext" else key
+                    only_value = False
+                    if kind == "mcp" and key not in servers:
+                        note = "will be added" if state else "will be added (off)"
+                    elif (self.cfx_state(found[key][1]) if kind == "ext" else servers[key]) != state:
+                        note = "will be turned on" if state else "will be turned off"
+                    elif key in values[i] and values[i][key] != mine[i].get(key):
+                        note, only_value = "settings values will be replaced", True
+                    else:
+                        continue
+                    rows.append((kind, key, name, note, only_value))
+            if rows:
+                out.append((it, rows))
+        return out
+
+    def cfc_pick(self, src, diff):
+        """فهرست تفاوت‌ها زیر نام هر اکانت، همه با تیک. -> ({id مقصد: (افزونه‌ها، سرورها)}, مقدارها؟) یا None."""
+        dlg = tk.Toplevel(self)
+        dlg.title("Claude extensions")
+        dlg.transient(self)
+        frm = ttk.Frame(dlg, padding=12)
+        frm.pack(fill="both", expand=True)
+        ttk.Label(frm, text=fa_text("These differ from {0}. Untick what should not change.").format(src.get("name", "")),
+                  wraplength=520).pack(anchor="w", pady=(0, 8))
+        bottom = ttk.Frame(frm)                       # اول پایین، تا دکمه‌ها هیچ‌وقت بیرون نیفتند
+        bottom.pack(side="bottom", fill="x")
+        mid = ttk.Frame(frm)
+        mid.pack(fill="both", expand=True)
+        cv = tk.Canvas(mid, highlightthickness=0, bg=ttk.Style().lookup("TFrame", "background") or "#f0f0f0")
+        ys = ttk.Scrollbar(mid, orient="vertical", command=cv.yview)
+        cv.configure(yscrollcommand=ys.set)
+        mid.columnconfigure(0, weight=1)
+        mid.rowconfigure(0, weight=1)
+        cv.grid(row=0, column=0, sticky="nsew")
+        ys.grid(row=0, column=1, sticky="ns")
+        body = ttk.Frame(cv)
+        body.columnconfigure(0, weight=1)
+        win = cv.create_window(0, 0, window=body, anchor="nw")
+        body.bind("<Configure>", lambda e: cv.configure(scrollregion=(0, 0, e.width, e.height)))
+        cv.bind("<Configure>", lambda e: cv.itemconfigure(win, width=e.width))
+        with_values = tk.BooleanVar(dlg, value=False)
+        cells, groups = {}, []                        # (نوع، کلید، id مقصد) -> (BooleanVar، فقط‌مقدار؟)
+        empty = ttk.Label(body, text="No on/off differences.")
+        empty.grid(row=0, column=0, sticky="w", padx=6)
+
+        def toggle(master, keys):
+            for k in keys:
+                cells[k][0].set(master.get())
+
+        row = 1
+        for it, rows in diff:
+            head_var = tk.BooleanVar(dlg, value=True)
+            keys = [(kind, key, it["id"]) for kind, key, *_rest in rows]
+            head = ttk.Checkbutton(body, text=it.get("name", ""), variable=head_var,
+                                   command=lambda v=head_var, k=keys: toggle(v, k))
+            head.grid(row=row, column=0, sticky="w", padx=6, pady=(10, 2))
+            row += 1
+            boxes = []
+            for kind, key, name, note, only_value in rows:
+                var = tk.BooleanVar(dlg, value=True)
+                cells[(kind, key, it["id"])] = (var, only_value)
+                box = ttk.Checkbutton(body, variable=var, text=f"{name}  \u2014  {fa_text(note)}")
+                box.grid(row=row, column=0, sticky="w", padx=28, pady=1)
+                boxes.append((box, only_value))
+                row += 1
+            groups.append((head, boxes))
+
+        def show():
+            """ردیف‌هایی که فقط مقدارشان فرق دارد، فقط با تیک «کپی مقدارها» دیده می‌شوند."""
+            any_row = False
+            for head, boxes in groups:
+                seen = False
+                for box, only_value in boxes:
+                    if with_values.get() or not only_value:
+                        box.grid()
+                        seen = any_row = True
+                    else:
+                        box.grid_remove()
+                head.grid() if seen else head.grid_remove()
+            empty.grid_remove() if any_row else empty.grid()
+
+        ttk.Checkbutton(bottom, variable=with_values, command=show,
+                        text="Also copy their settings values (userConfig and env). They can contain keys and passwords."
+                        ).pack(anchor="w", pady=(8, 0))
+        ttk.Label(bottom, text="A backup of each file is made first.").pack(anchor="w", pady=(4, 0))
+        show()
+        body.update_idletasks()
+        cv.configure(width=520, height=max(60, min(body.winfo_reqheight(), 360)))
+
+        def wheel(e):
+            if body.winfo_reqheight() > cv.winfo_height():
+                cv.yview_scroll(-1 if e.delta > 0 else 1, "units")
+        dlg.bind("<MouseWheel>", wheel)
+        result = []
+
+        def ok():
+            picks = {}
+            for (kind, key, iid), (var, only_value) in cells.items():
+                if var.get() and (with_values.get() or not only_value):
+                    picks.setdefault(iid, (set(), set()))[0 if kind == "ext" else 1].add(key)
+            if not picks:
+                messagebox.showinfo("Claude extensions", "Nothing is ticked.", parent=dlg)
+                return
+            result.append((picks, bool(with_values.get())))
+            dlg.destroy()
+
+        bf = ttk.Frame(bottom)
+        bf.pack(fill="x", pady=(12, 0))
+        ttk.Button(bf, text="Cancel", command=dlg.destroy).pack(side="right", padx=(6, 0))
+        ttk.Button(bf, text="Copy", command=ok, style="Accent.TButton").pack(side="right")
+        dlg.bind("<Escape>", lambda e: dlg.destroy())
+        self._center(dlg)
+        self._modal(dlg)
+        return result[0] if result else None
+
+    def cfc_apply(self, targets, picks, changes, values, specs):
+        """پشتیبان -> روشن/خاموش -> (اگر خواسته شد) مقدارها؛ فقط موارد تیک‌خورده‌ی هر مقصد. -> نام مقصدهای تغییرنکرده."""
         failed = []
         for it in targets:
+            exts, mcps = picks[it["id"]]
+            want = {"ext": {k: v for k, v in changes["ext"].items() if k in exts},
+                    "mcp": {k: v for k, v in changes["mcp"].items() if k in mcps}}
+            conf = {k: v for k, v in values[0].items() if k in exts}
+            env = {k: v for k, v in values[1].items() if k in mcps}
             try:
                 self.cfc_backup(it)                     # بدون پشتیبان چیزی نوشته نمی‌شود
-                bad = bool(self.cfx_change([it], changes))
+                bad = not self.cfc_add(it, {n: s for n, s in specs.items() if n in mcps}, bool(values[1]))
+                bad = bool(self.cfx_change([it], want)) or bad
                 for key, (_name, paths) in self.cfx_list(it).items():
-                    for path in paths if key in values[0] else ():
+                    for path in paths if key in conf else ():
                         data = self.cfs_read(path)
-                        data["userConfig"] = values[0][key]
+                        data["userConfig"] = conf[key]
                         os.makedirs(os.path.dirname(path), exist_ok=True)
                         atomic_write_json(path, data)
-                for base in self.cfs_data_dirs(it) if values[1] else ():
+                for base in self.cfs_data_dirs(it) if env else ():
                     for fname in (self.CFM_CONFIG, self.CFM_OFF):
                         path = os.path.join(base, fname)
                         data, servers = self.cfm_servers(path)
-                        hit = [n for n in servers if n in values[1] and isinstance(servers[n], dict)]
+                        hit = [n for n in servers if n in env and isinstance(servers[n], dict)]
                         for n in hit:
-                            servers[n] = dict(servers[n], env=values[1][n])
+                            servers[n] = dict(servers[n], env=env[n])
                         if hit:
                             data["mcpServers"] = servers
                             atomic_write_json(path, data)
@@ -643,32 +823,28 @@
         if not changes["ext"] and not changes["mcp"]:
             messagebox.showinfo(title, "No extensions found for this shortcut.", parent=self)
             return
-        missing = []
-        for it in targets:
-            have_e, have_m = self.cfx_list(it), self.cfm_list(it)
-            lost = [exts[k][0] for k in changes["ext"] if k not in have_e] + [k for k in changes["mcp"] if k not in have_m]
-            if lost:
-                missing.append(fa_text("Not installed in {0}: {1}").format(it.get("name", ""), ", ".join(lost)))
-        head = [fa_text("Copy the on/off state of extensions and MCP servers from {0} to:").format(src.get("name", ""))]
-        text = head + [i.get("name", "") for i in targets] + [""] + missing
-        if not messagebox.askyesno(title, "\n".join(text + [fa_text("A backup of each file is made first. Continue?")]),
-                                   parent=self):
+        all_values = self.cfc_values(src)
+        diff = self.cfc_diff(targets, exts, changes, all_values)
+        if not diff:
+            messagebox.showinfo(title, "All accounts are already the same.", parent=self)
             return
-        values = self.cfc_values(src)
-        if (values[0] or values[1]) and not messagebox.askyesno(title, fa_text(
-                "Also copy their settings values (userConfig and env)? They can contain keys and passwords."),
-                default="no", icon="warning", parent=self):
-            values = ({}, {})
+        got = self.cfc_pick(src, diff)
+        if not got:
+            return
+        picks, with_values = got
+        targets = [i for i in targets if i["id"] in picks]
+        specs = self.cfc_specs(src)
+        values = all_values if with_values else ({}, {})
         running = any(self.states.get(i["id"]) == "running" for i in targets)
         failed = self.cfs_save(targets, None, False, True, self,
-                               apply=lambda: self.cfc_apply(targets, changes, values), has=self.cfx_has)
+                               apply=lambda: self.cfc_apply(targets, picks, changes, values, specs),
+                               has=lambda i: bool(picks[i["id"]][1]) or self.cfx_has(i))  # مقصد خالی هم قبل از نوشتن بسته شود
         if failed is None:
             return
         self.log(f"claude copy: targets={len(targets)}, failed={len(failed)}, values={bool(values[0] or values[1])}")
-        if failed or missing:
-            out = missing + ([fa_text("Not changed (check the shortcut and its installed extensions):")] + failed
-                             if failed else [])
-            messagebox.showinfo(title, "\n".join(out), parent=self)
+        if failed:
+            messagebox.showinfo(title, "\n".join(
+                [fa_text("Not changed (check the shortcut and its installed extensions):")] + failed), parent=self)
         else:
             self.flash(fa_text("Restarting..." if running else "Saved."), 5)
 

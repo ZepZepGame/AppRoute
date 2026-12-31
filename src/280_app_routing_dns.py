@@ -561,7 +561,24 @@
         if ids:
             self.settings["acc_sort"] = ["", False]       # جابه‌جایی دستی = ترتیب دستی
             self.save_soon()
-            self.tstore.move_accounts(ids, delta)
+            picked = set(ids)
+            with self.tstore.lock:                        # بالا/پایین داخل همان اشتراک (یا «اکانت‌های دیگر»)
+                lst = self.tstore.accounts
+                subs = {s["id"] for s in self.tstore.data["subs"]}
+                groups = {}
+                for n, a in enumerate(lst):
+                    groups.setdefault(a.get("sub_id") if a.get("sub_id") in subs else "", []).append(n)
+                for slots in groups.values():
+                    part = [lst[n] for n in slots]
+                    if abs(delta) > 1:                    # RQ9: به اول/آخر همان گروه
+                        part.sort(key=lambda a: (a["id"] in picked) == (delta > 0))
+                    else:
+                        for i in (range(len(part)) if delta < 0 else range(len(part) - 1, -1, -1)):
+                            j = i + delta
+                            if part[i]["id"] in picked and 0 <= j < len(part) and part[j]["id"] not in picked:
+                                part[i], part[j] = part[j], part[i]
+                    for n, a in zip(slots, part):
+                        lst[n] = a
             self.acc_done("Moved")
 
     def acc_links(self, accts):
@@ -572,6 +589,51 @@
             except Exception as e:
                 self.log(f"export failed for {a['name']!r}: {type(e).__name__}")
         return links
+
+    def acc_share(self):                                    # SZ4: همه‌ی خروجی‌ها در یک پنجره
+        for en, fa in (("Share...", "اشتراک‌گذاری..."), ("Share accounts", "اشتراک‌گذاری اکانت"),
+                       ("Selected accounts ({0})", "اکانت‌های انتخاب‌شده ({0})"), ("All accounts ({0})", "همه‌ی اکانت‌ها ({0})"),
+                       ("Copy links", "کپی لینک‌ها"), ("Encode as Base64", "کدگذاری Base64"),
+                       ("Save text file...", "ذخیره‌ی فایل متنی..."), ("Send file (.arshare)...", "فایل ارسال (.arshare)...")):
+            FA_UI.setdefault(en, fa)
+        picked = len(self.acc_selected())
+        total = len(self.acc_selected(True))                # همان چیزی که خروجی گرفته می‌شود (نمای فعلی)
+        dlg = tk.Toplevel(self)
+        dlg.title("Share accounts")
+        dlg.transient(self)
+        frm = ttk.Frame(dlg, padding=12)
+        frm.pack(fill="both", expand=True)
+        everything = tk.BooleanVar(value=not picked)
+        b64 = tk.BooleanVar(value=False)
+        one = ttk.Radiobutton(frm, text=fa_text("Selected accounts ({0})").format(picked), variable=everything, value=False)
+        one.pack(anchor="w")
+        if not picked:
+            one.state(["disabled"])
+        ttk.Radiobutton(frm, text=fa_text("All accounts ({0})").format(total), variable=everything, value=True).pack(anchor="w")
+        ttk.Checkbutton(frm, text="Encode as Base64", variable=b64).pack(anchor="w", pady=(8, 0))
+
+        def run(kind):
+            every = everything.get()
+            if kind == "text" and b64.get():
+                kind = "b64"
+            dlg.destroy()
+            if every:                                       # «همه» = همه‌ی نمای فعلی (مثل Export قبلی)
+                self.acc_export(True, kind)
+            else:
+                self.acc_export(False, kind)
+
+        def send():
+            dlg.destroy()
+            self.share_dialog()
+        bf = ttk.Frame(frm)
+        bf.pack(fill="x", pady=(12, 0))
+        for text, cmd in (("Copy links", lambda: run("text")), ("Save text file...", lambda: run("file")),
+                          ("Send file (.arshare)...", send)):
+            ttk.Button(bf, text=text, command=cmd).pack(side="left", padx=(0, 6))
+        dlg.bind("<Escape>", lambda e: dlg.destroy())
+        self._center(dlg)
+        self._modal(dlg)
+        return "break"
 
     def acc_copy(self):
         self.acc_export(False, "text")
@@ -612,6 +674,10 @@
         path = filedialog.askopenfilename(parent=self)
         if path and self.share_sniff(path):
             self.share_import(path)
+        elif path and psiphon_config_file(path):      # کانفیگ سایفون = اشتراک کشورها
+            self.psiphon_add(path)
+        elif path and (path.lower().endswith(".db") or os.path.basename(path).lower() == "guinconfig.json"):      # SZ2: v2rayN
+            self.acc_imported(lambda: self.tunnel_import_v2rayn(path))
         elif path:
             self.acc_imported(lambda: self.tunnel_import_file(path))
 
@@ -620,18 +686,39 @@
         if path:
             self.acc_imported(lambda: self.tunnel_import_v2rayn(path))
 
-    def acc_paste_dialog(self):
+    def acc_paste_dialog(self):                     # SZ2: «وارد کردن» = متن/کلیپ‌بورد یا فایل
+        FA_UI.setdefault("Import accounts", "وارد کردن اکانت")
+        FA_UI.setdefault("From file...", "از فایل...")
         dlg = tk.Toplevel(self)
-        dlg.title("Paste accounts")
+        dlg.title("Import accounts")
         dlg.transient(self)
         txt = tk.Text(dlg, width=80, height=12, wrap="none")
         txt.pack(fill="both", expand=True, padx=8, pady=8)
+        try:
+            clip = self.clipboard_get()
+        except tk.TclError:
+            clip = ""
+        if clip and (is_wireguard_conf(clip) or split_sub_links(clip)[0] or parse_text_blob(clip)[0]):
+            txt.insert("1.0", clip)              # فقط وقتی کلیپ‌بورد واقعا اکانت/اشتراک دارد
+
+        def wireguard(data):
+            added, skipped, replaced = self.tstore.add_accounts([parse_wireguard_conf(data, "WireGuard")], "skip")
+            self.tstore.save()
+            return added, skipped, replaced, []
 
         def ok():
             data = txt.get("1.0", "end")
             dlg.destroy()
-            self.acc_imported(lambda: self.tunnel_import_text(data))
-        ttk.Button(dlg, text="Import", command=ok).pack(pady=(0, 8))
+            call = wireguard if is_wireguard_conf(data) else self.tunnel_import_text
+            self.acc_imported(lambda: call(data))
+
+        def from_file():
+            dlg.destroy()
+            self.acc_from_file()
+        bf = ttk.Frame(dlg)
+        bf.pack(fill="x", padx=8, pady=(0, 8))
+        ttk.Button(bf, text="From file...", command=from_file).pack(side="left")
+        ttk.Button(bf, text="Import", command=ok).pack(side="right")
         dlg.bind("<Escape>", lambda e: dlg.destroy())
         self._center(dlg)
         txt.focus_set()

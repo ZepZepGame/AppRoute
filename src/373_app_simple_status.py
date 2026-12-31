@@ -12,6 +12,7 @@
         if any(it.get("tunnel") != "off" and not self.tunnel_ref(it) for it in items):
             self.flash(fa_text('You have no VPN account yet; add one with the Add button'), 8, "warn")
         self.status_line_sync()
+        self.sel_actions_sync()                                   # متن کلید مسیر فوری عوض شود
 
     def status_line_build(self, parent):
         # MN7: متن وضعیت در ردیف تب‌ها کنار نشانگر اتصال است (ردیف جدا ندارد)

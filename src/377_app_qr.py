@@ -2,6 +2,21 @@
     def qr_warn(self, text):
         messagebox.showwarning("QR code", fa_text(text), parent=self)
 
+    def qr_auto(self):
+        """SZ2: یک گزینه: عکس کلیپ‌بورد، بعد صفحه، بعد فایل."""
+        if qr_reader() is None:
+            return self.qr_warn("The QR code tool is not included in this build.")
+        try:
+            img = clipboard_image()
+        except (OSError, AttributeError):
+            img = None
+
+        def screen():
+            self.qr_from_screen(miss=self.qr_from_file)
+        if img is None:
+            return screen()
+        self.qr_scan(img, miss=screen)
+
     def qr_from_file(self):
         if qr_reader() is None:
             return self.qr_warn("The QR code tool is not included in this build.")
@@ -28,7 +43,7 @@
             return self.qr_warn("There is no image in the clipboard.")
         self.qr_scan(img)
 
-    def qr_from_screen(self):
+    def qr_from_screen(self, miss=None):
         """پنجره‌ی برنامه یک لحظه کنار می‌رود تا کیوآر پشت آن دیده شود."""
         if qr_reader() is None:
             return self.qr_warn("The QR code tool is not included in this build.")
@@ -47,11 +62,11 @@
                 if shown:
                     self.deiconify()
             if img is None:
-                return self.qr_warn("Could not read the QR code.")
-            self.qr_scan(img)
+                return miss() if miss else self.qr_warn("Could not read the QR code.")
+            self.qr_scan(img, miss=miss)
         self.after(400, grab)
 
-    def qr_scan(self, img):
+    def qr_scan(self, img, miss=None):
         self.tun_status.config(text=fa_text("Reading the QR code..."))
 
         def done(ok, res):
@@ -60,7 +75,7 @@
                 self.log(f"qr: read failed: {type(res).__name__}")
                 return self.qr_warn("Could not read the QR code.")
             if not res:
-                return self.qr_warn("No QR code was found.")
+                return miss() if miss else self.qr_warn("No QR code was found.")
             self.qr_import(res)
         self.run_bg(lambda: qr_decode(*img), done)
 

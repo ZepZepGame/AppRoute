@@ -30,6 +30,7 @@ class ResizeHook:
         self.hwnd = None
         self.drag = None
         self.busy = False
+        self.pending = None          # کد HT لبه؛ _wndproc فقط همین را پر می‌کند و _pump روی Tk برمی‌دارد
         u32 = self.u32 = ctypes.WinDLL("user32")
         LRESULT = ctypes.c_ssize_t
         self.WNDPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_void_p, ctypes.c_uint,
@@ -57,13 +58,19 @@ class ResizeHook:
         self.hwnd = self.u32.GetParent(inner) or inner
         self.old = self.SetLong(self.hwnd, self.GWL_WNDPROC,
                                 self.ct.cast(self._proc, self.ct.c_void_p))
+        self._pump()
+
+    def _pump(self):
+        self.root.after(30, self._pump)
+        ht, self.pending = self.pending, None
+        if ht is not None:
+            self._begin(ht)
 
     def _wndproc(self, hwnd, msg, wp, lp):
         if msg == self.WM_NCLBUTTONDOWN and 10 <= wp <= 17 and not self.u32.IsZoomed(hwnd):
-            if not self.busy:
+            if not self.busy:             # اینجا هیچ فراخوانی Tk مجاز نیست (کرش سخت)
                 self.busy = True
-                ht = int(wp)
-                self.root.after(1, lambda: self._begin(ht))
+                self.pending = int(wp)
             return 0
         if not self.old:
             return 0
@@ -100,8 +107,10 @@ class ResizeHook:
             mw, mh = self.root.minsize()
             min_w = max(220, mw + (rc.right - rc.left) - self.root.winfo_width())
             min_h = max(150, mh + (rc.bottom - rc.top) - self.root.winfo_height())
+            frame = (rc.right - rc.left - self.root.winfo_width(),
+                     rc.bottom - rc.top - self.root.winfo_height())
             self.drag = {"ht": ht, "rect": rect, "new": rect, "start": self._cursor(),
-                         "inset": inset, "min": (min_w, min_h), "bars": []}
+                         "inset": inset, "min": (min_w, min_h), "bars": [], "frame": frame}
             self._poll()
         except Exception:
             self._end(False)
@@ -169,6 +178,8 @@ class ResizeHook:
                 pass
         if apply and d["new"] != d["rect"]:
             l, t, r, b = d["new"]
-            self.u32.SetWindowPos(self.hwnd, None, l, t, r - l, b - t, 0x0004 | 0x0010)
+            # با خود Tk اعمال شود؛ SetWindowPos از ctypes پیام‌ها را تودرتو داخل _wndproc می‌برد
+            fw, fh = d["frame"]
+            self.root.geometry("%dx%d+%d+%d" % (r - l - fw, b - t - fh, l, t))
 
 

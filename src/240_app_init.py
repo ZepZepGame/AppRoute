@@ -64,6 +64,8 @@ class App(tk.Tk):
             self.geometry(DEFAULT_SETTINGS["geometry"])
         self.minsize(700, 400)
         self.attributes("-topmost", self.o_top.get())
+        if self.settings.get("start_in_mini"):     # مستقیم Mini: پنجره‌ی کامل حتی یک لحظه دیده نشود (mini_startup در 245)
+            self.withdraw()
 
         splash = self.brand_window()           # 10.9
         self.build_ui()
@@ -106,6 +108,7 @@ class App(tk.Tk):
             self.upd_init()                        # 9C.13: آپدیت/گزارش (بی‌صدا تا آدرس داده نشود)
         except Exception as e:
             self.log(f"update init failed: {type(e).__name__}: {e}")
+        self.after(1500, self.layoutfix_apply)     # LF3: فقط اگر روشن باشد
         try:
             self.after(4000, self.auto_connect_startup)     # AC1 + Y7: اتصال خودکار یا چک اولیه‌ی یک‌پنجره‌ای
         except Exception as e:
@@ -113,6 +116,10 @@ class App(tk.Tk):
 
     # ---------- 9C.1: سینی ----------
     def on_window_close(self):
+        if getattr(self, "_mini_back", False):      # MB11: صفحه‌ی کامل موقت (از Mini) با بستن به Mini برمی‌گردد
+            self._mini_back = False
+            self.mini_enter()
+            return
         tray_ok = bool(self.tray and self.tray.ok)
         to_tray = bool(self.settings.get("close_to_tray"))
         if tray_ok and not to_tray and self.settings.get("close_ask"):

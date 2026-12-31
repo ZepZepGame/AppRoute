@@ -69,6 +69,7 @@
     def chain_break(self, c):
         """CH9: -> (شماره‌ی حلقه‌ی خراب از 1، دلیل)؛ سالم = (0, ""). دلیل همیشه جمله‌ی ثابت (بدون آدرس/رمز)."""
         for k, v in {"Blocked at hop {0}: {1}": "مسدود در حلقه‌ی {0}: {1}",
+                     "An OpenVPN account after the first hop needs a TCP server": "اکانت اوپن‌وی‌پی‌ان بعد از حلقه‌ی اول باید سرور تی‌سی‌پی داشته باشد",
                      "This hop does not answer": "این حلقه جواب نمی‌دهد"}.items():
             FA_UI.setdefault(k, v)
         hops = list(c.get("hops") or [])
@@ -78,8 +79,8 @@
         if err:
             n = next((i for i, h in enumerate(hops, 1) if h not in accts), 0)
             if not n:
-                n = next((i for i, h in enumerate(hops, 1) if accts[h].get("protocol") == "openvpn"
-                          or (i > 1 and accts[h].get("protocol") == "psiphon")), 1)
+                n = next((i for i, h in enumerate(hops, 1) if i > 1 and (accts[h].get("protocol") == "psiphon" or
+                          (accts[h].get("protocol") == "openvpn" and not ovpn_tcp_only(accts[h])))), 1)
             return n, err
         fail = int(c.get("fail_hop") or 0)
         if 0 < fail <= len(hops) and c.get("last_test") and not (c.get("delay_ms") or 0):
@@ -311,6 +312,20 @@
                   and a.get("test_kind") == "real" and a.get("protocol") != "openvpn"]
             return [a["id"] for a in sorted(ok, key=lambda a: a["delay_ms"])]
 
+    def via_names(self, a):
+        """نام اکانت(های) واسطه‌ای که پینگ زنجیره با آن‌ها گرفته شده؛ نبود = ""."""
+        relay = a.get("via_relay")
+        if not relay:
+            return ""
+        hops = a.get("via_hops") or []
+        if not hops or hops[-1] != relay:           # داده‌ی قدیمی: فقط واسطه‌ی آخر
+            hops = [relay]
+        out = []
+        for h in hops:
+            x = self.tstore.get_account(h)
+            out.append(str(x.get("name") or x.get("address") or "?") if x else "?")
+        return " -> ".join(out)
+
     VIA_MENU_MAX = 15           # تعداد اکانت‌های سالم داخل زیرمنو
 
     def via_menu(self, parent):
@@ -402,8 +417,9 @@
         if not sel:
             self.tun_status.config(text=fa_text('No account selected for testing'))
             return "break"
-        # سایفون فقط حلقه‌ی اول می‌شود و OpenVPN در زنجیره نمی‌آید
-        targets = [a["id"] for a in sel if a["protocol"] not in ("psiphon", "openvpn")]
+        # VG6c: سایفون فقط حلقه‌ی اول می‌شود؛ OpenVPN فقط با سرور TCP پشت واسطه می‌رود
+        targets = [a["id"] for a in sel if a["protocol"] != "psiphon"
+                   and (a["protocol"] != "openvpn" or ovpn_tcp_only(a))]
         if not targets:
             self.tun_status.config(text=fa_text("These accounts cannot be tested through a chain"))
             return "break"
@@ -430,7 +446,7 @@
         self.tun_status.config(text=fa_text("Testing the path..."))
 
         def job():
-            tags, _skipped, clash = self.test_core_ready()
+            tags, _skipped, clash = self.test_core_ready(need=relays[:self.VIA_TRIES])
             relay = ""
             for rid in relays[:self.VIA_TRIES]:          # واسطه همین الان هم باید جواب بدهد
                 if self._test_cancel.is_set():
@@ -480,7 +496,7 @@
             a = self.tstore.get_account(aid)
             if a is not None:
                 if good:                        # delay_ms (اتصال مستقیم) دست نمی‌خورد
-                    a.update(via_ms=int(val), via_relay=relay, via_ts=int(time.time()))
+                    a.update(via_ms=int(val), via_relay=relay, via_hops=[relay], via_ts=int(time.time()))
                     self.acc_msg.pop(aid, None)
                 else:
                     for k in ("via_ms", "via_relay", "via_ts"):

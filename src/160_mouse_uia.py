@@ -116,6 +116,7 @@ class MouseHook:
         self.on_action = on_action
         self.filter = ComboFilter()
         self.excluded = []
+        self.allow_own, self.gate = False, None      # LF: کلیک روی پنجره‌ی خودمان؛ شرط اضافه‌ی سریع (قبل از مصرف کلیک)
         self.thread, self.tid, self.error = None, 0, ""
 
     def running(self):
@@ -226,12 +227,13 @@ class MouseHook:
             pid = wt.DWORD()
             if root:
                 win_pid(root, ctypes.byref(pid))
-            if pid.value == os.getpid():
+            own = pid.value == os.getpid()
+            if (own and not self.allow_own) or (self.gate and not self.gate()):
                 return None
             exe = exe_of(pid.value) if pid.value else ""
             if exe_excluded(exe, self.excluded) or fullscreen():
                 return None
-            return {"hwnd": root, "exe": exe, "x": pt.x, "y": pt.y}
+            return {"hwnd": root, "exe": exe, "x": pt.x, "y": pt.y, "own": own}
 
         try:      # مختصات هوک فیزیکی‌اند؛ thread هم per-monitor aware باشه تا WindowFromPoint/GetWindowRect هم‌مقیاس باشند (ویندوز با اسکیل غیر 100%)
             _dpi = user32.SetThreadDpiAwarenessContext

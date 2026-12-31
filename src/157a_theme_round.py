@@ -38,6 +38,56 @@ def round_image(root, fill, border, parent, r, top_only=False, line=""):
     return img
 
 
+def line_image(root, fill, line, k):
+    """ZH4: تب تخت بدون کادر؛ line = خط رنگی زیر تب فعال."""
+    size, thick = int(round(16 * k)), max(2, int(round(3 * k)))
+    img = tk.PhotoImage(master=root, width=size, height=size)
+    img.put(fill, to=(0, 0, size, size))
+    if line:
+        img.put(line, to=(0, size - thick, size, size))
+    return img
+
+
+def pill_image(root, fill, border, parent, r, gap):
+    """ZH5: کپسول زیرتب؛ gap = فاصله‌ی هم‌رنگ صفحه در دو طرف."""
+    h = 2 * r + 2
+    w = h + ROUND_SIZE_EXTRA
+    img = tk.PhotoImage(master=root, width=w + 2 * gap, height=h)
+    img.put(parent, to=(0, 0, w + 2 * gap, h))
+    for y in range(h):
+        for x in range(w):
+            outer = round_coverage(x, y, w, h, r, 0, False)
+            if outer < 0.2:
+                continue
+            inner = round_coverage(x, y, w, h, r, 1, False)
+            img.put(mix(parent, mix(border, fill, min(1.0, inner / outer)), outer), to=(x + gap, y))
+    return img
+
+
+def flat_tab_element(style, bg, hover, acc, k):
+    name = "Flat%08x.tab" % zlib.crc32(repr((bg, hover, acc, k)).encode())
+    if name not in style.element_names():
+        root = style.master
+        images = [line_image(root, bg, "", k), line_image(root, bg, acc, k), line_image(root, hover, "", k)]
+        root.__dict__.setdefault("_round_imgs", []).extend(images)
+        edge = max(2, int(round(3 * k))) + 1
+        style.element_create(name, "image", images[0], ("selected", images[1]), ("active", images[2]),
+                             border=edge, width=2 * edge + 2, height=2 * edge + 2, padding=0, sticky="nsew")
+    return name
+
+
+def pill_tab_element(style, bg, states, k):
+    name = "Pill%08x.tab" % zlib.crc32(repr((bg, states, k)).encode())
+    if name not in style.element_names():
+        root = style.master
+        r, gap = max(8, int(round(13 * k))), max(2, int(round(3 * k)))
+        images = [(state, pill_image(root, fill, border, bg, r, gap)) for state, fill, border in states]
+        root.__dict__.setdefault("_round_imgs", []).extend(i for _s, i in images)
+        style.element_create(name, "image", images[0][1], *[(s, i) for s, i in images[1:]],
+                             border=(r + gap, r), width=2 * (r + gap) + 2, height=2 * r + 2, padding=0, sticky="nsew")
+    return name
+
+
 def round_element(style, kind, parent, states, r, top_only=False):
     """states = [(حالت ttk یا "", fill, border, line)]؛ اولی که جور شود برنده است و "" پیش‌فرض است. -> نام المان."""
     name = "R%s%d_%08x.%s" % (kind, r, zlib.crc32(repr((parent, states)).encode()), kind)
@@ -143,20 +193,33 @@ def theme_round(style, pal):
     try:
         r = max(3, int(round(ROUND_RADIUS * style.master.winfo_fpixels("1i") / 96.0)))
         bg, surf2, border, acc = pal["bg"], pal["surface2"], pal["border"], pal["accent"]
-        edge, off = mix(border, pal["fg"], 0.15), mix(bg, surf2, 0.55)
+        off = mix(bg, surf2, 0.55)
+        quiet = mix(bg, surf2, 0.7)          # ZH6: کار عادی = کم‌رنگ و بدون کادر
         button = round_element(style, "button", bg, [
-            ("", surf2, edge, ""), ("disabled", off, border, ""), ("pressed", pal["press"], acc, ""),
-            ("selected", pal["accent_soft"], acc, ""), ("active", pal["hover"], acc, ""), ("focus", surf2, acc, "")], r)
+            ("", quiet, quiet, ""), ("disabled", off, off, ""), ("pressed", pal["press"], acc, ""),
+            ("selected", pal["accent_soft"], acc, ""), ("active", pal["hover"], pal["hover"], ""), ("focus", quiet, acc, "")], r)
+        hot, down = mix(DANGER_BG, "#ffffff", 0.12), mix(DANGER_BG, "#000000", 0.18)
+        danger = round_element(style, "button", bg, [
+            ("", DANGER_BG, DANGER_BG, ""), ("disabled", off, off, ""), ("pressed", down, down, ""),
+            ("active", hot, hot, ""), ("focus", DANGER_BG, pal["fg"], "")], r)
         accent = round_element(style, "button", bg, [
             ("", acc, acc, ""), ("disabled", surf2, border, ""), ("pressed", pal["accent_press"], pal["accent_press"], ""),
             ("active", pal["accent_hover"], pal["accent_hover"], ""), ("focus", acc, pal["fg"], "")], r)
-        tab = round_element(style, "tab", bg, [
-            ("", surf2, edge, ""), ("selected", bg, edge, acc), ("active", pal["hover"], edge, "")], r, top_only=True)
+        add = round_element(style, "button", bg, [        # RQ5
+            ("", ADD_BG, ADD_BG, ""), ("disabled", off, off, ""), ("pressed", ADD_DOWN, ADD_DOWN, ""),
+            ("active", ADD_HOVER, ADD_HOVER, ""), ("focus", ADD_BG, pal["fg"], "")], r)
+        k = max(1.0, style.master.winfo_fpixels("1i") / 96.0)
+        tab = flat_tab_element(style, bg, pal["hover"], acc, k)
 
         label = [("Button.padding", {"sticky": "nswe", "children": [("Button.label", {"sticky": "nswe"})]})]
         style.layout("TButton", [(button, {"sticky": "nswe", "children": label})])
         style.layout("Accent.TButton", [(accent, {"sticky": "nswe", "children": label})])
+        style.layout("Danger.TButton", [(danger, {"sticky": "nswe", "children": label})])
         style.layout("TMenubutton", [(button, {"sticky": "nswe", "children": [
+            ("Menubutton.indicator", {"side": "right", "sticky": ""}),
+            ("Menubutton.padding", {"sticky": "we", "children": [("Menubutton.label", {"side": "left", "sticky": ""})]})]})])
+        style.layout("Add.TButton", [(add, {"sticky": "nswe", "children": label})])
+        style.layout("Add.TMenubutton", [(add, {"sticky": "nswe", "children": [
             ("Menubutton.indicator", {"side": "right", "sticky": ""}),
             ("Menubutton.padding", {"sticky": "we", "children": [("Menubutton.label", {"side": "left", "sticky": ""})]})]})])
         style.layout("TNotebook.Tab", [(tab, {"sticky": "nswe", "children": [
@@ -164,9 +227,19 @@ def theme_round(style, pal):
                 ("Notebook.label", {"side": "top", "sticky": ""})]})]})])
 
         # رنگ پر را تصویر می‌دهد؛ background فقط پشت گوشه‌های شفاف است و باید هم‌رنگ صفحه باشد
-        for name in ("TButton", "Accent.TButton", "TMenubutton", "TNotebook.Tab"):
+        for name in ("TButton", "Accent.TButton", "Danger.TButton", "Add.TButton", "Add.TMenubutton", "TMenubutton", "TNotebook.Tab"):
             style.configure(name, background=bg)
             style.map(name, background=[("disabled", bg)])
+
+        # ZH5: زیرتب‌های Tunnel کپسولی
+        pill = pill_tab_element(style, bg, [("", quiet, quiet), ("selected", pal["accent_soft"], acc),
+                                            ("active", pal["hover"], pal["hover"])], k)
+        style.layout("Sub.TNotebook.Tab", [(pill, {"sticky": "nswe", "children": [
+            ("Notebook.padding", {"sticky": "nswe", "children": [
+                ("Notebook.label", {"sticky": ""})]})]})])
+        style.configure("Sub.TNotebook", tabmargins=(4, 2, 4, 6))
+        style.configure("Sub.TNotebook.Tab", padding=(14, 3), background=bg)
+        style.map("Sub.TNotebook.Tab", padding=[("selected", (14, 3))], expand=[("selected", (0, 0, 0, 0))])
 
         # UI2-2: بخش‌ها = قاب گرد هم‌رنگ صفحه (فرزندها دست نمی‌خورند) روی زمینه‌ی کمی متفاوت
         page = mix(bg, surf2, 0.75)

@@ -452,7 +452,8 @@
         g1, g2, g3 = bar.add_group(), bar.add_group(), bar.add_group()
         self.tr_q, self.tr_f = tk.StringVar(), tk.StringVar(value="All")
         ttk.Label(g1, text="Search").pack(side="left")
-        ttk.Entry(g1, textvariable=self.tr_q, width=22).pack(side="left", padx=4)
+        self.tr_q_entry = ttk.Entry(g1, textvariable=self.tr_q, width=22)
+        self.tr_q_entry.pack(side="left", padx=4)
         self.tr_q.trace_add("write", lambda *_: self.traffic_redraw())
         cb = ttk.Combobox(g2, textvariable=self.tr_f, state="readonly", width=12,
                           values=("All", "Active now", "Guarded", "Free", "Blocked"))
@@ -508,6 +509,7 @@
         tv.tag_configure("Blocked", foreground="#b42318")
         tv.tag_configure("Direct", foreground="#9a6700")
         tv.bind("<Button-3>", self.tr_popup)
+        self.tbl_columns(tv, "tr", self.TR_COLS, menu=False)                 # TB8 (290)
         self.tr_empty = ttk.Label(wrap, justify="center", anchor="center", wraplength=600)   # L2: حالت خالی
         self.after(2000, self.traffic_tick)
 
@@ -566,6 +568,7 @@
               "speed": lambda r: r["sd"] + r["su"], "path": lambda r: r["path"]}.get(col, lambda r: r[col])
         rows.sort(key=kf, reverse=desc)
         tv, old = self.tr_tree, set(self.tr_tree.get_children())
+        sites = self.traffic.counter.sites_snapshot()                  # TB7
         want = []
         for pos, r in enumerate(rows):
             iid = "t" + uuid.uuid5(uuid.NAMESPACE_URL, r["key"]).hex[:12]
@@ -584,6 +587,7 @@
             else:
                 tv.insert("", pos, iid=iid, text=" " + r["name"], image=img, values=vals, tags=(r["status"],))
             want.append(iid)
+            self.tr_children(iid, sites.get(r["key"], ()), today)      # TB7
         for iid in old - set(want):
             tv.delete(iid)
             self._tr_imgs.pop(iid, None)
@@ -596,6 +600,24 @@
             self.tr_empty.place(relx=0.5, rely=0.45, anchor="center")
         self.traffic_fit_path([r["path"] for r in rows])
         self.traffic_report_show()
+
+    def tr_children(self, parent, sites, today):
+        """TB7: مقصدهای این اجرا زیر ردیف برنامه (دکمه‌ی + خود Treeview)؛ این ردیف‌ها در tr_keys نمی‌آیند."""
+        tv, want = self.tr_tree, []
+        for host, nbytes, last in sites:
+            cid = f"{parent}|{host}"
+            when = time.strftime("%H:%M:%S" if time.strftime("%Y-%m-%d", time.localtime(last)) == today else "%m-%d %H:%M",
+                                 time.localtime(last))
+            cells = {"session": fmt_bytes(nbytes), "last": when}
+            vals = tuple(cells.get(c, "") for c, _t, _w in self.TR_COLS)
+            if tv.exists(cid):
+                tv.item(cid, values=vals)
+            else:
+                tv.insert(parent, "end", iid=cid, text=host, values=vals, tags=("dest",))
+            tv.move(cid, parent, len(want))
+            want.append(cid)
+        for cid in set(tv.get_children(parent)) - set(want):
+            tv.delete(cid)
 
     def traffic_tick(self):
         try:
@@ -649,18 +671,25 @@
         if self.tr_tree.identify_region(e.x, e.y) == "heading":                # Y10: «What is this column?» روی سربرگ
             try:
                 n = int(self.tr_tree.identify_column(e.x)[1:])
-                cid = self.TR_COLS[n - 1][0] if 1 <= n <= len(self.TR_COLS) else None
-            except (ValueError, IndexError):
+                cid = str(self.tr_tree.column(f"#{n}", "id")) if n else None      # با ستون مخفی هم درست
+            except (ValueError, IndexError, tk.TclError):
                 cid = None
             if cid and f"tcol:{cid}" in self.HELP_TIPS:
-                hm = tk.Menu(self, tearoff=0)
-                hm.add_command(label="What is this column?", command=lambda c=cid: self.help_tr_column(c))
-                try:
-                    hm.tk_popup(e.x_root, e.y_root)
-                finally:
-                    hm.grab_release()
+                self.tbl_column_menu(e, "tr", ("What is this column?", lambda c=cid: self.help_tr_column(c)))
+            else:
+                self.tbl_column_menu(e, "tr")
             return
         iid = self.tr_tree.identify_row(e.y)
+        if iid and self.tr_tree.parent(iid):                  # TB7: ردیف مقصد: فقط کپی
+            self.tr_tree.selection_set(iid)
+            host = self.tr_tree.item(iid, "text")
+            m = tk.Menu(self, tearoff=0)
+            m.add_command(label="Copy", command=lambda: (self.clipboard_clear(), self.clipboard_append(host)))
+            try:
+                m.tk_popup(e.x_root, e.y_root)
+            finally:
+                m.grab_release()
+            return
         if iid and iid not in self.tr_tree.selection():
             self.tr_tree.selection_set(iid)
         keys = self.tr_keys()

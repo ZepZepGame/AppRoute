@@ -67,6 +67,9 @@ class MiniTiles(tk.Canvas):
         self.bind("<ButtonPress-1>", self.on_press)
         self.bind("<B1-Motion>", self.on_drag)
         self.bind("<ButtonRelease-1>", self.on_release)
+        self.bind("<ButtonPress-2>", self.on_mid_press)     # دکمه‌ی وسط + کشیدن = جابه‌جایی
+        self.bind("<B2-Motion>", self.on_drag)
+        self.bind("<ButtonRelease-2>", self.on_release)
         self.bind("<Double-1>", self.on_double)
         self.bind("<Button-3>", self.on_menu)
         self.bind("<Motion>", self.on_motion)
@@ -160,10 +163,19 @@ class MiniTiles(tk.Canvas):
         if not iid or not self.app.tree.exists(iid):
             self.app.mini_wd_press(e)               # U32: جای خالی = درگ خود پنجره‌ی Mini (چسبیدن به نزدیک‌ترین لبه)
             return
-        if e.state & 0x4:                       # Ctrl+کلیک = چندانتخابی
-            self.app.tree.selection_toggle(iid)
-        else:
-            self._drag = {"iid": iid, "x": e.x, "y": e.y, "on": False}
+        ctrl = bool(e.state & 0x4)              # درگ = انتخاب (Ctrl = افزودن)؛ Shift+درگ = جابه‌جایی
+        self._drag = {"iid": iid, "x": e.x, "y": e.y, "on": False, "move": bool(e.state & 0x1), "ctrl": ctrl,
+                      "base": set(self.app.tree.selection()) if ctrl else set()}
+
+    def on_mid_press(self, e):
+        self.hide_tip()
+        self.ask_close()
+        self._dock_hold = False
+        self.dock_hide()
+        self.app._mini_wd = None
+        iid = self.at(e)
+        self._drag = ({"iid": iid, "x": e.x, "y": e.y, "on": False, "move": True, "ctrl": False, "base": set(),
+                       "mid": True} if iid and self.app.tree.exists(iid) else None)
 
     def on_drag(self, e):
         if self.app.mini_wd_motion(e):              # U32: درگ پنجره، نه جابه‌جایی کاشی
@@ -175,11 +187,31 @@ class MiniTiles(tk.Canvas):
             if abs(e.x - d["x"]) + abs(e.y - d["y"]) < 8:
                 return
             d["on"] = True
-            self.configure(cursor="fleur")
+            if d["move"]:
+                self.configure(cursor="fleur")
             self.hide_tip()
         self.drag_scroll(e)
+        if not d["move"]:
+            self.drag_pick(e, d)
+            return
         self.drag_ghost(e, d["iid"])                # نشانه‌ی آیکن هم‌پای موس + خط جای درج (مثل درگ جدول اصلی)
         self.drag_mark(self.slot_at(e))
+
+    def drag_pick(self, e, d):
+        """انتخاب همه‌ی کاشی‌ها از کاشی شروع تا کاشی زیر موس (بیرون از نوار = نزدیک‌ترین کاشی)."""
+        if d["iid"] not in self.ids:
+            return
+        ex, ey = (e.x - self.cpad, e.y) if self.vertical else (e.x, e.y - self.cpad)
+        along, across = (ey, ex) if self.vertical else (ex, ey)
+        line = min(max(int(across // self.tile), 0), self.lines - 1)
+        col = max(0, int((along + self.offset - self.pad) // self.step))
+        cur = min(len(self.ids) - 1, col * self.lines + line)
+        want = d["base"] | {self.ids[i] for i in drag_range(self.ids.index(d["iid"]), cur, len(self.ids))}
+        sel = [i for i in self.ids if i in want]
+        if set(self.app.tree.selection()) != set(sel):
+            self.app.tree.selection_set(sel)
+            self.app.tree.focus(self.ids[cur])
+        self.redraw()
 
     # ---------- درگ و دراپ: همان جابه‌جایی جدول Programs (tree.move + sync_order) ----------
     def slot_at(self, e):
@@ -238,13 +270,25 @@ class MiniTiles(tk.Canvas):
         if not d or d["iid"] not in self.ids:
             self.redraw()
             return
-        if d["on"]:                             # درگ = جابه‌جایی (ترتیب Custom جدید)
-            slot, src = self.slot_at(e), self.ids.index(d["iid"])
-            if slot > src:
-                slot -= 1
-            if slot != src and self.app.tree.exists(d["iid"]):
-                self.app.tree.move(d["iid"], "", slot)
-                self.app.sync_order()
+        if d["on"]:
+            if d["move"]:                       # Shift+درگ = جابه‌جایی (ترتیب Custom جدید)؛ انتخاب‌شده‌ها با هم
+                chosen = set(self.app.tree.selection())
+                group = [i for i in self.ids if i in chosen] if d["iid"] in chosen else [d["iid"]]
+                slot = self.slot_at(e)
+                pos = slot - sum(1 for i in self.ids[:slot] if i in group)
+                order = [i for i in self.ids if i not in group]
+                order[pos:pos] = group
+                if order != self.ids:
+                    for n, iid in enumerate(order):
+                        self.app.tree.move(iid, "", n)
+                    self.app.sync_order()
+            self.redraw()
+            return
+        if d.get("mid"):                        # کلیک وسط بدون کشیدن: کاری نمی‌کند
+            self.redraw()
+            return
+        if d["ctrl"]:                           # Ctrl+کلیک = چندانتخابی
+            self.app.tree.selection_toggle(d["iid"])
             self.redraw()
             return
         self.select(d["iid"])                   # Q1/Q3: تک‌کلیک سلکت می‌کند؛ اگر کلیک دوم نیامد، پنجره‌ی «باز شود؟»

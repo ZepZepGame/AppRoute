@@ -1,9 +1,11 @@
 # Allow-list: everything is ignored unless listed here.
 /*
 !/.gitignore
+!/.github/
 !/README.md
 !/LICENSE
 !/src/
+!/core_tor/
 !/build.bat
 !/build_exe.bat
 !/requirements.txt

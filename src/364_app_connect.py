@@ -20,6 +20,8 @@
         if getattr(self, "_connected", False) and not busy and not self.connect_is_on():
             self._connected = False                              # هسته مرده/متوقف شد
         text = "Connecting..." if busy else ("Disconnect" if self.connect_is_on() else "Connect")
+        if text == "Connect" and not self.ui_advanced() and not self.tstore.accounts:
+            text = "Connect at any cost"                        # RQ11: کاربر تازه بدون هیچ سرور
         for name in ("connect_btn", "mini_connect_btn"):
             w = getattr(self, name, None)
             try:
@@ -30,14 +32,68 @@
                     w.state(["disabled"] if busy else ["!disabled"])
             except (tk.TclError, AttributeError):
                 pass
+        grp = getattr(self, "connect_grp", None)      # RQ4: کلید اتصال/قطع در هر دو حالت همیشه دیده می‌شود
+        if grp is not None and grp in self.bar._hidden:
+            self.bar.set_group_visible(grp, True)
+
+    FA_UI.setdefault("Connect at any cost", "اتصال به هر قیمتی")                  # RQ11
+    FA_UI.setdefault("What should go through the VPN?", "چه چیزی از وی‌پی‌ان رد شود؟")
+    FA_UI.setdefault("Whole system", "کل سیستم")
+    FA_UI.setdefault("All programs go through the VPN. If the VPN drops, their internet stays blocked.",
+                     "همه‌ی برنامه‌ها از وی‌پی‌ان رد می‌شوند. اگر وی‌پی‌ان قطع شود، اینترنتشان بسته می‌ماند.")
+    FA_UI.setdefault("Only my programs", "فقط برنامه‌ها")
+    FA_UI.setdefault("Only programs set to VPN in the list go through it; everything else stays direct.",
+                     "فقط برنامه‌هایی که در فهرست روی وی‌پی‌ان تنظیم شده‌اند از آن رد می‌شوند؛ بقیه مستقیم می‌مانند.")
+
+    def connect_ask_scope(self):
+        """حالت ساده: -> "all" | "apps" | None (لغو)."""
+        dlg = tk.Toplevel(self)
+        dlg.title("Connect")
+        dlg.transient(self)
+        dlg.resizable(False, False)
+        box = ttk.Frame(dlg, padding=14)
+        box.pack(fill="both", expand=True)
+        pick = [None]
+
+        def choose(value):
+            pick[0] = value
+            dlg.destroy()
+
+        ttk.Label(box, text="What should go through the VPN?").pack(anchor="w", pady=(0, 10))
+        last = "all" if self.settings.get("tunnel_all") else "apps"      # انتخاب قبلی پررنگ است
+        buttons = {}
+        for value, title, hint in (
+                ("apps", "Only my programs", "Only programs set to VPN in the list go through it; everything else stays direct."),
+                ("all", "Whole system", "All programs go through the VPN. If the VPN drops, their internet stays blocked.")):
+            buttons[value] = ttk.Button(box, text=title, command=lambda v=value: choose(v),
+                                        **({"style": "Accent.TButton"} if value == last else {}))
+            buttons[value].pack(fill="x")
+            ttk.Label(box, text=hint, wraplength=320).pack(anchor="w", pady=(2, 10))
+        ttk.Button(box, text="Cancel", command=dlg.destroy).pack(anchor="e")
+        dlg.bind("<Escape>", lambda e: dlg.destroy())
+        self._center(dlg)
+        self._modal(dlg, buttons[last])
+        return pick[0]
 
     def connect_toggle(self):
         if getattr(self, "_cx_busy", False):
             return
         if self.connect_is_on():
             self.connect_stop()
-        else:
-            self.connect_start()
+            return
+        scope = None
+        if not self.ui_advanced() and not self.tstore.accounts and not self.connect_clip():
+            return self.force_window()                          # RQ11
+        if not self.ui_advanced():
+            scope = self.connect_ask_scope()
+            if scope is None or getattr(self, "_cx_busy", False) or self.connect_is_on():
+                return
+            if scope == "all" and (not self.admin or self.engine() != "builtin"):
+                messagebox.showwarning("Tunnel entire system",
+                                       fa_text('This option works only with the Built-in engine and Administrator rights (Tools > Restart as administrator).'), parent=self)
+                return
+        self._cx_scope = scope                  # در connect_step_core اعمال می‌شود؛ تا آن موقع چیزی عوض نمی‌شود
+        self.connect_start()
 
     def connect_fail(self, msg, quiet=False):
         """پایان جریان با خطای ساده (بدون هیچ راز). quiet = پیام قبلا نشان داده شده."""
@@ -79,18 +135,21 @@
         sig = hash(txt)
         if sig == getattr(self, "_connect_clip_sig", None):
             return None
-        parts = txt.split()
-        if len(parts) == 1 and txt.lower().startswith(("http://", "https://")):
-            if any(s.get("url") == txt for s in self.tstore.data.get("subs", [])):
-                return None
-            return ("sub", txt, sig)
-        accts, _errs = parse_text_blob(txt)
-        if not accts:
-            return None
+        urls, rest = split_sub_links(txt)
+        if urls:
+            have_urls = {s.get("url") for s in self.tstore.data.get("subs", [])}
+            urls = [u for u in urls if u not in have_urls]
+        if len(urls) == 1 and not rest.strip():
+            return ("sub", urls[0], sig)
+        accts, _errs = parse_text_blob(rest)
         with self.tstore.lock:
             have = {account_key(a) for a in self.tstore.accounts}
         new = [a for a in accts if account_key(a) not in have]
-        return ("links", len(new), sig, txt) if new else None
+        count = len(new) + len(urls)
+        return ("links", count, sig, txt) if count else None
+
+    FA_UI.setdefault("There are {0} new links in the clipboard; add them?",
+                     "{0} لینک تازه در حافظه ویندوز است؛ اضافه شوند؟")
 
     def connect_step_clip(self):
         clip = self.connect_clip()
@@ -98,7 +157,7 @@
         if clip and (clip[0] == "links" or not self.connect_candidates()[0]):
             self._connect_clip_sig = clip[2]
             q = (fa_text('Add the copied subscription link?') if clip[0] == "sub"
-                 else fa_text('There are {0} new accounts in the clipboard; add them?').format(clip[1]))
+                 else fa_text('There are {0} new links in the clipboard; add them?').format(clip[1]))
             if messagebox.askyesno("Connect", q, parent=self):
                 if clip[0] == "sub":
                     return self.connect_add_sub(clip[1])
@@ -128,6 +187,12 @@
             return self.connect_fail(fa_text('This subscription is being updated right now; press Connect again shortly.'))
 
     def connect_add_links(self, text):
+        urls, rest = split_sub_links(text)
+        if urls:                                    # اشتراک‌ها: بعد از دانلود و تست مشترک اتصال ادامه پیدا می‌کند
+            if rest.strip():
+                self.tunnel_import_text(rest)
+            self.flash(fa_text('Downloading the subscription and testing accounts...'), 8)
+            return self.sub_bulk_add(urls, then=lambda: self.after(200, self.connect_step_pick))
         added, _skipped, _rep, errs = self.tunnel_import_text(text)
         self.acc_refresh()
         if not added:
@@ -221,12 +286,24 @@
     def connect_step_core(self):
         self.flash(fa_text('Turning the connection on...'), 8)
         self.update_idletasks()
+        scope, self._cx_scope = getattr(self, "_cx_scope", None), None
+        before = bool(self.settings.get("tunnel_all"))
+
+        def set_all(on):
+            self.settings["tunnel_all"] = on
+            self.save_soon()
+            self.tunnel_all_button_sync()
+
+        if scope:
+            set_all(scope == "all")
         try:
             self._tcfg = None
             self.tunnel_sync()                                   # همان مسیر اجرای برنامه‌ها: کانفیگ + (ری)استارت هسته
         except NeedAdmin as e:
+            set_all(before)
             return self.connect_fail(str(e))
         except (ProxyError, CoreError, ConfigError, OSError) as e:
+            set_all(before)
             return self.connect_fail(fa_text('The core did not start:\n') + mask_secret(str(e))[:300])
         self._connected = True
         self.killswitch_release()
@@ -249,7 +326,7 @@
             msg = fa_text("Connected") + (fa_text("; IP country {cc}").format(cc=cc) if cc else "") + "."
         else:
             msg = fa_text("The core started, but: ") + st["msg"] + (" (" + st["detail"] + ")" if st.get("detail") else "")
-        if routed == 0 and self.items:
+        if routed == 0 and self.items and not self.tunnel_all_on():
             msg += fa_text("\nNo program is on the VPN yet; set the program's route to \"Default account\".")
         self.flash(msg.replace("\n", " "), 10)
         self.log(f"connect: {st['state']} routed={routed}")

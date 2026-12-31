@@ -67,6 +67,7 @@
         self.tc_log.tag_configure("rtl", justify="right")
         self.tc_log.tag_configure("code", font=("Consolas", 10))
         rtl_bind(self.tc_log, self.ai_chat_render)
+        self.tc_view = rtl_view(self.tc_log)      # ویندوز: نمایش متن فارسی در کادر خود ویندوز
 
         self.tc_note = ttk.Label(box, justify="left")
         self.tc_note.grid(row=4, column=0, sticky="w", pady=(4, 0))
@@ -135,6 +136,26 @@
             self.after_cancel(self.tc_job)
             self.tc_job = None
         log = self.tc_log
+        view = self.tc_view
+        if view is not None:
+            try:
+                blocks = [(fa_text(h) + ":" if h else h, b) for h, b in self.tc_blocks]
+                text = rtln_view_text(blocks)
+                if not has_rtl(text):
+                    view.hide()
+                elif view.selecting():                  # تا انتخاب هست متن عوض نشود
+                    self.tc_job = self.after(500, self.ai_chat_render)
+                    return
+                else:
+                    log.configure(state="normal")
+                    log.delete("1.0", "end")
+                    log.configure(state="disabled")
+                    view.show(text, self.tc_busy)
+                    return
+            except (OSError, AttributeError, tk.TclError) as e:
+                self.log(f"rtl view: {type(e).__name__}")
+                view.hide()
+                self.tc_view = None
         top, bottom = log.yview()
         log.configure(state="normal")
         log.delete("1.0", "end")

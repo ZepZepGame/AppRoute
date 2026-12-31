@@ -227,6 +227,10 @@ def account_geo(a):
         info = COUNTRIES[cc]
         return {"cc": cc, "lat": info[1] if lat is None else lat, "lon": info[2] if lon is None else lon, "src": src}
     gcc = str(g.get("cc") or "").upper()
+    # OH7: نام منطقه‌ی Opera (EU/AS/AM) کد کشور نیست؛ فقط دستی یا نتیجه‌ی تست خروجی معتبر است
+    if (a.get("protocol") == "opera" and not a.get("country")
+            and g.get("src") not in ("manual", "exit")):
+        return None
     if gcc in COUNTRIES and g.get("src") == "manual":
         return fill(gcc, "manual", g.get("lat"), g.get("lon"))
     country = str(a.get("country") or "").strip().upper()

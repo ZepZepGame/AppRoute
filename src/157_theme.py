@@ -5,15 +5,17 @@
 # تمام تنظیم‌ها در settings: theme (system|light|dark)، accent، effects (on|reduced|off)، font_scale (درصد).
 THEME_DEFAULTS = {"accent": "blue", "effects": "on", "font_scale": 100, "font_family": ""}      # V8: font_family "" = پیش‌فرض (Vazirmatn/Segoe UI)
 DEFAULT_SETTINGS.update(THEME_DEFAULTS)
+ADD_BG, ADD_HOVER, ADD_DOWN = "#267a44", "#2e8b4f", "#1d6035"      # RQ5: دکمه‌ی افزودن (متن سفید در هر دو تم)
 ACCENTS = {"blue": ("#1a6fd1", "#5aa9ff"), "teal": ("#0f8a8a", "#3cc9c9"), "green": ("#2e8b4f", "#58c77d"),
            "purple": ("#7b4fd1", "#a98aff"), "orange": ("#b35706", "#ffa04d"), "pink": ("#c2377a", "#ff7ab6")}
 EFFECT_LEVELS = (("on", "On"), ("reduced", "Reduced"), ("off", "Off"))
 FONT_SCALES = (90, 100, 110, 125, 150)
+DANGER_BG = "#c42b1c"            # ZH6: کلیدهای خطرناک (Kill/Delete)؛ متن سفید در هر دو تم
 THEME_PALETTES = {
     "light": {"bg": "#f3f4f7", "surface": "#ffffff", "surface2": "#e9ecf2", "fg": "#1c2130", "dim": "#4f596b",
-              "border": "#cfd5e0", "hover": "#dde3ee", "press": "#cdd5e4", "field": "#ffffff", "zebra": "#f7f9fc"},
+              "border": "#cfd5e0", "hover": "#dde3ee", "press": "#cdd5e4", "field": "#ffffff", "zebra": "#eaeff7"},
     "dark": {"bg": "#1b1e27", "surface": "#232733", "surface2": "#2d3242", "fg": "#e8ebf2", "dim": "#adb5c6",
-             "border": "#3a4155", "hover": "#38405a", "press": "#454e6a", "field": "#1f2330", "zebra": "#272b38"}}
+             "border": "#3a4155", "hover": "#38405a", "press": "#454e6a", "field": "#1f2330", "zebra": "#2b3040"}}
 THEME_REMAP_KEYS = ("bg", "surface", "surface2", "fg", "dim", "field", "border", "hover", "press", "zebra")
 
 
@@ -144,14 +146,24 @@ def theme_style(style, pal, family, scale=100, rowheight=26):
               darkcolor=[("disabled", bg), ("pressed", pal["press"]), ("active", pal["hover"])],
               bordercolor=[("disabled", dim), ("focus", acc), ("active", acc)], foreground=[("disabled", dim)])   # دکمه‌ی خاموش هم کادر دارد
     style.configure("Accent.TButton", background=acc, foreground=pal["accent_fg"], bordercolor=acc, lightcolor=acc,
-                    darkcolor=acc, padding=(12, 5), font=head)
+                    darkcolor=acc, padding=(12, 4), font=head)
     style.map("Accent.TButton", background=[("disabled", surf2), ("pressed", pal["accent_press"]), ("active", pal["accent_hover"])],
               lightcolor=[("pressed", pal["accent_press"]), ("active", pal["accent_hover"])],
               darkcolor=[("pressed", pal["accent_press"]), ("active", pal["accent_hover"])],
               foreground=[("disabled", dim)])
+    style.configure("Big.Accent.TButton", padding=(24, 9))        # ZH8: Start/Stop تب Tunnel
+    style.configure("Add.TButton", background=ADD_BG, foreground="#ffffff", padding=(12, 4), font=head)      # RQ5
+    style.map("Add.TButton", background=[("disabled", surf2), ("pressed", ADD_DOWN), ("active", ADD_HOVER)],
+              foreground=[("disabled", dim)])
+    style.configure("Add.TMenubutton", background=ADD_BG, foreground="#ffffff", arrowcolor="#ffffff",
+                    padding=(10, 4), font=head, relief="flat")
+    style.map("Add.TMenubutton", background=[("disabled", surf2), ("pressed", ADD_DOWN), ("active", ADD_HOVER)],
+              foreground=[("disabled", dim)])
+    style.configure("Danger.TButton", background=DANGER_BG, foreground="#ffffff", padding=(10, 4))     # ZH6
+    style.map("Danger.TButton", foreground=[("disabled", dim)])
     style.configure("Toolbutton", padding=(6, 3), background=bg)
     style.map("Toolbutton", background=[("selected", pal["accent_soft"]), ("pressed", pal["press"]), ("active", pal["hover"])])
-    style.configure("TMenubutton", background=surf2, foreground=fg, bordercolor=border, arrowcolor=fg, padding=(8, 4),
+    style.configure("TMenubutton", background=surf2, foreground=fg, bordercolor=border, arrowcolor=fg, padding=(10, 4),
                     relief="flat")
     style.map("TMenubutton", background=[("disabled", bg), ("active", pal["hover"]), ("pressed", pal["press"])],
               bordercolor=[("disabled", dim)], foreground=[("disabled", dim)])
@@ -172,7 +184,7 @@ def theme_style(style, pal, family, scale=100, rowheight=26):
               darkcolor=[("selected", bg)],
               foreground=[("selected", acc), ("active", fg)], lightcolor=[("selected", acc)],
               padding=[("selected", (16, 7))],           # clam خودش تب انتخاب‌شده را کوچک می‌کند؛ این جلویش را می‌گیرد
-              expand=[("selected", (2, 4, 2, 2))])       # تب انتخاب‌شده بزرگ‌تر از بقیه
+              expand=[("selected", (0, 0, 0, 0))])       # ZH4: تب ساده؛ تب فعال با خط زیرش مشخص می‌شود
     style.configure("Treeview", background=surf, fieldbackground=surf, foreground=fg, bordercolor=border,
                     lightcolor=surf, darkcolor=surf, rowheight=rowheight, borderwidth=0, font=base)
     style.map("Treeview", background=[("selected", pal["sel_bg"])], foreground=[("selected", pal["sel_fg"])])
@@ -192,6 +204,9 @@ def theme_style(style, pal, family, scale=100, rowheight=26):
     style.configure("Card.TLabel", background=surf, foreground=fg)
     style.configure("Dim.TLabel", background=bg, foreground=dim)
     theme_round(style, pal)                 # UI1/UI2-1: کلید و تب گوشه‌گرد (157a)
+    fn = globals().get("table_theme")       # TL1 (157d)
+    if fn:
+        fn(pal)
     return style
 
 
@@ -247,7 +262,7 @@ def theme_recolor(widget, table):
     return changed
 
 
-def dwm_style(hwnd, dark, caption=None, effects=True):
+def dwm_style(hwnd, dark, caption=None, effects=True, border=None):
     """DWM: عنوان تیره، رنگ عنوان، گوشه‌ی گرد و Mica (Win11) با fallback بی‌صدا. -> True اگه چیزی اعمال شد."""
     if not IS_WIN or not hwnd:
         return False
@@ -271,6 +286,9 @@ def dwm_style(hwnd, dark, caption=None, effects=True):
     if caption:
         r, g, b = hex_rgb(caption)
         done = put(35, r | (g << 8) | (b << 16)) or done                 # CAPTION_COLOR (Win11)
+    if border:
+        r, g, b = hex_rgb(border)
+        put(34, r | (g << 8) | (b << 16))                                # BORDER_COLOR (Win11)
     if effects:
         put(33, 2)                                                       # گوشه‌ی گرد (Win11)
         done = put(38, 2) or done                                        # SYSTEMBACKDROP = Mica (22H2+؛ نشد = رد)

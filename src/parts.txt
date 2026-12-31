@@ -11,6 +11,8 @@
 095_xray_config.py
 096_xray_manager.py
 097_psiphon.py
+097a_opera_hola.py
+097b_tor.py
 098_vpngate.py
 100_singbox_config.py
 110_account_dialog.py
@@ -35,11 +37,14 @@
 157_theme.py
 157a_theme_round.py
 157b_msgbox.py
+157c_autoscroll.py
+157d_table_lines.py
 158_update_report.py
 158a_busy_overlay.py
 158b_map_arcs.py
 159_win_proxy.py
 160_mouse_uia.py
+161_layout_fix.py
 165_expander.py
 170_autofill_capture.py
 171_clip_image.py
@@ -57,6 +62,7 @@
 230_icon_grid.py
 232_failover_logic.py
 233_ip_check_logic.py
+234_force_logic.py
 235_mini_geometry.py
 236_mini_window.py
 237_mini_appbar.py
@@ -112,6 +118,7 @@
 376_app_busy.py
 377_app_qr.py
 378_app_psiphon.py
+378a_app_opera_hola.py
 379_app_map_fx.py
 380_app_chain.py
 381_app_chain_map.py
@@ -120,5 +127,9 @@
 385_openvpn_core.py
 386_app_claude_fs.py
 387_app_storage.py
+388_app_force_connect.py
 389_app_exit_guard.py
+390_app_layoutfix.py
+391_app_acc_tree.py
+392_app_test_report.py
 370_app_lockdown_main.py

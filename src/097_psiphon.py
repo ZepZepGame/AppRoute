@@ -9,9 +9,34 @@ PSIPHON_SOURCE_URL = "https://github.com/Psiphon-Labs/psiphon-tunnel-core"
 PSIPHON_EXE_URL = ("https://raw.githubusercontent.com/Psiphon-Labs/psiphon-tunnel-core-binaries/"
                    "5ef8dc79dc7cb19b0db998bbe6c595e856f49439/windows/psiphon-tunnel-core-i686.exe")
 PSIPHON_EXE_SHA256 = "1e211bdd7a584faa9f9bad345595ed57249e6b867d17bb5da4c70a6f0e041db4"
+# AR2: مخزن رسمی برای ویندوز فقط i686 دارد؛ ساخت amd64/arm64 از همان سورس رسمی (.github/workflows/psiphon-core.yml)
+PSIPHON_REV = "f58f61c2c1"
+PSIPHON_BUILD_URL = f"https://github.com/ZepZepGame/AppRoute/releases/download/psiphon-core-{PSIPHON_REV}/"
+PSIPHON_BUILD_ARCHS = ("amd64", "arm64")
 PSIPHON_LIVE_WAIT_S = 20          # مهلت باز شدن پورت محلی
 PSIPHON_TEST_WAIT_S = 45          # هسته‌ی تست: صبر برای برقرار شدن تونل، وگرنه Delay همیشه شکست می‌خورد
 PSIPHON_MAX_RESTARTS = 5
+PSIPHON_TEST_BATCH = 3            # تست تأخیر: تعداد هسته‌ی هم‌زمان
+PSIPHON_MAX_PROCS = 3             # سقف کل برنامه: زنده + تست + فهرست کشورها
+PSIPHON_PROCS = []                # [(proc, mode)] همه‌ی هسته‌های اجراشده
+PSIPHON_PROCS_LOCK = threading.RLock()
+PSIPHON_RESUME_S = 10             # این مدت بدون هسته‌ی تست = اتصال متوقف‌شده برمی‌گردد
+PSIPHON_LIVE = []                 # مدیر هسته‌ی زنده (برای توقف موقت هنگام تست)
+
+
+def psiphon_running(exclude=None):
+    """تعداد هسته‌های زنده‌ی Psiphon (exclude = mode که حساب نشود)."""
+    with PSIPHON_PROCS_LOCK:
+        PSIPHON_PROCS[:] = [x for x in PSIPHON_PROCS if x[0].poll() is None]
+        return sum(1 for _p, m in PSIPHON_PROCS if m != exclude)
+
+
+def psiphon_make_room(aid=None):
+    """تست/فهرست کشورها: اگر سقف پر است یکی از اتصال‌های زنده موقتا متوقف می‌شود.
+    بیرون از PSIPHON_PROCS_LOCK صدا زده شود (ترتیب قفل‌ها)."""
+    if psiphon_running() >= PSIPHON_MAX_PROCS:
+        for m in list(PSIPHON_LIVE):
+            m.pause_one(aid)
 
 
 def psiphon_dir():
@@ -33,9 +58,27 @@ def psiphon_install():
     return psiphon_exe_path()
 
 
-def psiphon_store(data):
-    """فقط همان فایل رسمیِ pin‌شده پذیرفته می‌شود (sha256)، بعد ذخیره‌ی اتمیک. -> مسیر exe."""
-    if hashlib.sha256(data).hexdigest() != PSIPHON_EXE_SHA256:
+def psiphon_native_name():
+    """نام فایل ساخت خودمان برای معماری این سیستم؛ معماری دیگر = ""."""
+    arch = core_arch()
+    return f"psiphon-tunnel-core-{arch}.exe" if arch in PSIPHON_BUILD_ARCHS else ""
+
+
+def psiphon_native_sha(name):
+    """sha256 این فایل از فهرست همان انتشار (مثل update.json)؛ نبود = ""."""
+    req = urllib.request.Request(PSIPHON_BUILD_URL + "psiphon-sha256.txt",
+                                 headers={"User-Agent": "AppRoute/" + APP_VERSION})
+    with dl_open(req, 30) as r:
+        for line in r.read(100000).decode("utf-8", "replace").splitlines():
+            part = line.split()
+            if len(part) == 2 and part[1].lstrip("*") == name and len(part[0]) == 64:
+                return part[0].lower()
+    return ""
+
+
+def psiphon_store(data, sha=PSIPHON_EXE_SHA256):
+    """فقط فایلی که sha256 آن با مقدار مورد انتظار یکی است پذیرفته می‌شود، بعد ذخیره‌ی اتمیک. -> مسیر exe."""
+    if not sha or hashlib.sha256(data).hexdigest() != sha:
         raise CoreError("sha256 mismatch")
     ensure_dir(psiphon_dir())
     exe = psiphon_exe_path()
@@ -46,7 +89,17 @@ def psiphon_store(data):
 
 
 def psiphon_download():
-    """دانلود هسته‌ی رسمی از GitHub (فقط بعد از تایید کاربر)."""
+    """دانلود هسته از GitHub (فقط بعد از تایید کاربر): اول ساخت هم‌معماری، نشد = i686 رسمی."""
+    name = psiphon_native_name()
+    if name:
+        try:
+            sha = psiphon_native_sha(name)
+            if sha:
+                req = urllib.request.Request(PSIPHON_BUILD_URL + name, headers={"User-Agent": "AppRoute/" + APP_VERSION})
+                with dl_open(req, 60) as r:
+                    return psiphon_store(r.read(100000000), sha)
+        except Exception:              # هنوز منتشر نشده / دانلود ناقص: همان i686
+            pass
     req = urllib.request.Request(PSIPHON_EXE_URL, headers={"User-Agent": "AppRoute/" + APP_VERSION})
     with dl_open(req, 60) as r:
         return psiphon_store(r.read(100000000))
@@ -55,7 +108,16 @@ def psiphon_download():
 def psiphon_from_file(path):
     """فایلی که کاربر خودش دانلود کرده."""
     with open(path, "rb") as f:
-        return psiphon_store(f.read(100000000))
+        data = f.read(100000000)
+    try:
+        return psiphon_store(data)
+    except CoreError:
+        name = psiphon_native_name()
+        try:
+            sha = psiphon_native_sha(name) if name else ""
+        except Exception:
+            sha = ""
+        return psiphon_store(data, sha)
 
 
 def psiphon_source_link():
@@ -79,6 +141,18 @@ def psiphon_parse_config(text):
     return cfg
 
 
+def psiphon_bundled_config():
+    """متن psiphon.config که هنگام build داخل exe گذاشته شده (یا کنار اسکریپت)؛ نبود یا نامعتبر = "". هرگز لاگ نشود."""
+    path = os.path.join(getattr(sys, "_MEIPASS", "") or app_dir(), "psiphon.config")
+    try:
+        with open(path, "rb") as f:
+            text = f.read(4000000).decode("utf-8-sig")
+        psiphon_parse_config(text)
+    except (OSError, ValueError):
+        return ""
+    return text
+
+
 def psiphon_config_file(path):
     """فایل کانفیگ سایفون؟ برای کشیدن و رها کردن، تا به‌عنوان برنامه اضافه نشود."""
     if os.path.splitext(path)[1].lower() not in (".json", ".config", ".conf", ".txt"):
@@ -93,13 +167,15 @@ def psiphon_config_file(path):
     return True
 
 
-def psiphon_run_config(user_cfg, port, data_dir):
+def psiphon_run_config(user_cfg, port, data_dir, region=""):
     """کپی config کاربر با مقادیر اجباری برنامه: فقط SOCKS روی loopback، پیام‌ها روی خروجی، بدون مهلت خروج."""
     c = dict(user_cfg)
     for k in ("ListenInterface", "UseNoticeFiles", "LocalHttpProxyPort", "PacketTunnelTunFileDescriptor"):
         c.pop(k, None)
     c.update({"LocalSocksProxyPort": int(port), "DisableLocalSocksProxy": False, "DisableLocalHTTPProxy": True,
               "DataRootDirectory": data_dir, "EstablishTunnelTimeoutSeconds": 0, "EmitDiagnosticNotices": False})
+    if region:
+        c["EgressRegion"] = region
     return c
 
 
@@ -110,7 +186,8 @@ def psiphon_link(session, a):
     if not secret:
         raise UnsupportedAccount(fa_text("Psiphon config is missing; add the config file again"))
     ports = session.setdefault("psiphon_ports", {})
-    key = a["id"] + ":" + hashlib.sha256(secret.encode("utf-8")).hexdigest()[:12]
+    region = str(a["extra"].get("psiphon_region") or "")
+    key = a["id"] + ":" + hashlib.sha256(secret.encode("utf-8")).hexdigest()[:12] + ":" + region
     if key not in ports:
         used = (set(ports.values()) | set(session.get("xray_ports", {}).values())
                 | {session["clash_port"], session["mixed_port"]})
@@ -120,7 +197,7 @@ def psiphon_link(session, a):
         ports[key] = port
     out = {"type": "socks", "tag": acct_tag(a), "server": "127.0.0.1", "server_port": ports[key],
            "version": "5", "network": "tcp"}
-    return out, {"id": a["id"], "port": ports[key], "secret": secret}
+    return out, {"id": a["id"], "port": ports[key], "secret": secret, "region": region}
 
 
 def psiphon_sidecar(cfg_path):
@@ -135,6 +212,128 @@ def psiphon_notice(line):
         return str(d.get("noticeType") or ""), d.get("data") if isinstance(d.get("data"), dict) else {}
     except (ValueError, AttributeError):
         return "", {}
+
+
+# ---------- اشتراک سایفون: کشورها را خود هسته اعلام می‌کند (AvailableEgressRegions) ----------
+PSIPHON_SUB_PREFIX = "psiphon://"
+PSIPHON_REGIONS_WAIT_S = 240      # بیشترین انتظار برای فهرست کشورها
+PSIPHON_REGIONS_SETTLE_S = 20     # فهرست این مدت عوض نشود = کامل است
+
+
+def psiphon_text_hash(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def psiphon_regions_dir(text):
+    return os.path.join(psiphon_dir(), "data", "regions-" + psiphon_text_hash(text))
+
+
+def psiphon_seed_data(text, data_dir):
+    """اکانت تازه، فهرست سرورِ گرفته‌شده در آپدیت اشتراک را بردارد تا از صفر دانلود نکند."""
+    sub = os.path.join("ca.psiphon.PsiphonTunnel.tunnel-core", "datastore")
+    src, dst = os.path.join(psiphon_regions_dir(text), sub), os.path.join(data_dir, sub)
+    if os.path.isdir(src) and not os.path.isdir(dst):
+        try:
+            shutil.copytree(src, dst)
+        except (OSError, shutil.Error):
+            shutil.rmtree(dst, ignore_errors=True)
+
+
+def psiphon_region_accounts(name, text, secret, regions):
+    return [new_account(protocol="psiphon", name=f"{name} - {r}", address="psiphon", port=0,
+                        path=f"{psiphon_text_hash(text)}:{r}",
+                        extra={"psiphon_secret": secret, "psiphon_region": r}) for r in regions]
+
+
+def psiphon_fetch_regions(secret, jobtr=None, wait_s=None, settle_s=None, upstream="", tick=None):
+    """هسته را موقت اجرا می‌کند و فهرست کشورها را می‌گیرد (در thread پس‌زمینه). CoreError اگر چیزی نیامد."""
+    wait_s = PSIPHON_REGIONS_WAIT_S if wait_s is None else wait_s
+    settle_s = PSIPHON_REGIONS_SETTLE_S if settle_s is None else settle_s
+    exe = psiphon_install()
+    text = unprotect_secret(secret)
+    if not text:
+        raise CoreError(fa_text("Psiphon config is missing; add the config file again"))
+    data_dir = ensure_dir(psiphon_regions_dir(text))
+    conf = os.path.join(ensure_dir(os.path.join(psiphon_dir(), "run")), f"regions-{uuid.uuid4().hex[:8]}.json")
+    cfg = psiphon_run_config(psiphon_parse_config(text), free_port(), data_dir)
+    cfg["EgressRegion"] = ""
+    if upstream:                             # پشت یک حساب دیگر: همه‌ی اتصال‌های خروجی هسته از این پروکسی می‌رود
+        cfg["UpstreamProxyURL"] = upstream
+    cfg["EmitDiagnosticNotices"] = True      # فقط برای دانستن اینکه فهرست سرور دانلود شد؛ متن پیام‌ها ثبت نمی‌شود
+    regions, proc, job = [], None, None
+    lines = queue.Queue()
+    downloaded = connected = False
+
+    def read(p):
+        try:
+            for raw in iter(p.stdout.readline, b""):
+                lines.put(raw)
+        except (OSError, ValueError):
+            pass
+
+    try:
+        atomic_write_json(conf, cfg, backup=False)
+        psiphon_make_room()
+        with PSIPHON_PROCS_LOCK:
+            if psiphon_running() >= PSIPHON_MAX_PROCS:
+                FA_UI.setdefault("{0} Psiphon cores are already running; close one and try again",
+                                 "{0} هسته‌ی سایفون در حال اجراست؛ یکی را ببندید و دوباره امتحان کنید")
+                raise CoreError(fa_text("{0} Psiphon cores are already running; close one and try again").format(
+                    PSIPHON_MAX_PROCS))
+            proc = subprocess.Popen([exe, "-config", conf], cwd=psiphon_dir(), stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    creationflags=(NO_WINDOW | 0x200) if IS_WIN else 0)
+            PSIPHON_PROCS.append((proc, "regions"))
+        if jobtr:
+            try:
+                job = jobtr.create(proc, kill_on_close=True)
+            except Exception:
+                job = None
+        reader = threading.Thread(target=read, args=(proc,), daemon=True)
+        reader.start()
+        start = time.time()
+        first = changed = 0.0
+        while time.time() - start < wait_s:
+            if tick:
+                tick()
+            try:
+                kind, data = psiphon_notice(lines.get(timeout=0.2).decode("utf-8", "replace"))
+            except queue.Empty:
+                kind, data = "", {}
+                if proc.poll() is not None and not reader.is_alive():
+                    break
+            if kind == "AvailableEgressRegions":
+                got = sorted({str(r).upper() for r in data.get("regions") or [] if re.fullmatch(r"[A-Za-z]{2}", str(r))})
+                if got and got != regions:
+                    regions, changed = got, time.time()
+                    first = first or changed
+            elif kind == "Tunnels":
+                connected = connected or int(data.get("count") or 0) > 0
+            elif kind == "RemoteServerListResourceDownloaded":
+                downloaded = True
+            now = time.time()
+            if regions and now - changed >= settle_s and (connected or now - first >= 3 * settle_s):
+                break
+    finally:
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(5)
+            except (OSError, subprocess.TimeoutExpired):
+                proc.kill()
+        if job and jobtr:
+            try:
+                jobtr.close(job)
+            except Exception:
+                pass
+        try:
+            os.remove(conf)
+        except OSError:
+            pass
+    if not regions:
+        raise CoreError(fa_text("Psiphon sent no country list (server list downloaded: {0}, connected: {1})").format(
+            fa_text("yes" if downloaded else "no"), fa_text("yes" if connected else "no")))
+    return regions
 
 
 class PsiphonManager:
@@ -159,6 +358,8 @@ class PsiphonManager:
                 self.log(f"psiphon: cannot start: {e if isinstance(e, CoreError) else type(e).__name__}")
                 return
             self.mode = os.path.basename(side).split(".")[0]
+            if self.mode == "live":
+                PSIPHON_LIVE[:] = [self]
             for ent in entries:
                 st = {"entry": ent, "proc": None, "job": None, "tunnels": 0, "restarts": 0, "next": 0.0,
                       "listening": threading.Event(), "up": threading.Event(), "conf": ""}
@@ -182,16 +383,29 @@ class PsiphonManager:
         st["listening"].clear()
         st["up"].clear()
         st["tunnels"] = 0
+        st["waiting"] = False             # True = به‌خاطر سقف اجرا نشده
         try:
             user = psiphon_parse_config(unprotect_secret(ent["secret"]))
             safe = re.sub(r"[^\w-]", "_", str(aid))
             data_dir = ensure_dir(os.path.join(psiphon_dir(), "data", f"{self.mode}-{safe}"))
             run_dir = ensure_dir(os.path.join(psiphon_dir(), "run"))
             st["conf"] = os.path.join(run_dir, f"{self.mode}-{safe}.json")
-            atomic_write_json(st["conf"], psiphon_run_config(user, ent["port"], data_dir), backup=False)
-            proc = subprocess.Popen([psiphon_exe_path(), "-config", st["conf"]], cwd=psiphon_dir(),
-                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                    creationflags=(NO_WINDOW | 0x200) if IS_WIN else 0)
+            psiphon_seed_data(unprotect_secret(ent["secret"]), data_dir)
+            atomic_write_json(st["conf"], psiphon_run_config(user, ent["port"], data_dir, ent.get("region") or ""),
+                              backup=False)
+            if self.mode != "live":
+                psiphon_make_room(aid)
+            with PSIPHON_PROCS_LOCK:
+                if psiphon_running() >= PSIPHON_MAX_PROCS:
+                    self._drop_conf(st)
+                    st["proc"] = None
+                    st["waiting"] = True
+                    self.log(f"psiphon: account {aid} not started (limit {PSIPHON_MAX_PROCS})")
+                    return
+                proc = subprocess.Popen([psiphon_exe_path(), "-config", st["conf"]], cwd=psiphon_dir(),
+                                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                        creationflags=(NO_WINDOW | 0x200) if IS_WIN else 0)
+                PSIPHON_PROCS.append((proc, self.mode))
         except (OSError, ValueError, KeyError) as e:
             self._drop_conf(st)
             self.log(f"psiphon: account {aid} cannot start: {type(e).__name__}")
@@ -264,6 +478,23 @@ class PsiphonManager:
                 self._end(st)
             self.items = {}
 
+    def pause_one(self, aid=None):
+        """یک اتصال را برای تست متوقف می‌کند (ترجیحا همان اکانت)؛ watch آن را برمی‌گرداند. فقط یکی در هر زمان."""
+        if not self.lock.acquire(timeout=25):
+            return
+        try:
+            if any(s.get("hold") for s in self.items.values()):
+                return
+            alive = [(k, s) for k, s in self.items.items() if s["proc"] is not None and s["proc"].poll() is None]
+            if not alive:
+                return
+            key, st = next((x for x in alive if x[0] == aid), alive[-1])
+            self._end(st)
+            st.update(hold=True, hold_t=time.time(), waiting=True)
+            self.log(f"psiphon: account {key} paused for a test")
+        finally:
+            self.lock.release()
+
     def watch(self):
         """از thread اصلی، سریع و بدون انتظار: پروسه‌ی مرده با backoff دوباره اجرا می‌شود (سقف دارد)."""
         if not self.lock.acquire(blocking=False):
@@ -271,6 +502,17 @@ class PsiphonManager:
         try:
             for aid, st in self.items.items():
                 p = st["proc"]
+                if st.get("hold"):
+                    if psiphon_running(exclude="live"):       # تست هنوز در جریان است
+                        st["hold_t"] = time.time()
+                        continue
+                    if time.time() - st["hold_t"] < PSIPHON_RESUME_S:
+                        continue
+                    st["hold"] = False
+                    self.log(f"psiphon: account {aid} resuming")
+                if p is None and st.get("waiting") and psiphon_running() < PSIPHON_MAX_PROCS:
+                    self._spawn(st)                 # جا خالی شد
+                    continue
                 if p is None or p.poll() is None or st["restarts"] >= PSIPHON_MAX_RESTARTS:
                     continue
                 if not st["next"]:

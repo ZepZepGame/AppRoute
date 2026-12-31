@@ -2,23 +2,24 @@
     # W1: mixed-in هسته (SOCKS5 + HTTP روی یک پورت) همان پروکسی است که برنامه‌های دیگر می‌توانند بهش وصل شوند؛ ترافیکش از
     #     سلکتور proxy-select (اکانت پیش‌فرض یا اکانتی که با «Use for proxy port» انتخاب شده) رد می‌شود.
     # W2: راست‌کلیک روی اکانت > «Programs on this account...» = لیست Programs را به آن اکانت وصل/جدا کن؛ ستون «Programs» هم نشان می‌دهد.
-    def proxy_addr_build(self, parent):
-        bar = WrapBar(parent)
-        bar.pack(fill="x", padx=8, pady=(0, 4))
-        g1, g2, g3 = bar.add_group(), bar.add_group(), bar.add_group()
-        ttk.Label(g1, text="Proxy:").pack(side="left")
+    FA_UI.setdefault("Copied", "کپی شد")
+    FA_UI.setdefault("For a fixed port: Settings > Core settings", "برای پورت ثابت: تنظیمات > تنظیمات هسته")
+    FA_UI.setdefault("The port is not fixed; start the core or set a fixed Mixed port in Settings > Core settings",
+                     "پورت ثابت نیست؛ هسته را روشن کنید یا در تنظیمات > تنظیمات هسته، Mixed port ثابت بگذارید")
+
+    def proxy_addr_build(self, bar):
+        """کمبوی آدرس پروکسی داخل نوار هسته (bar = WrapBar)؛ انتخاب هر گزینه همان متن را کپی می‌کند."""
+        g = bar.add_group()
+        ttk.Label(g, text="Proxy:").pack(side="left")
         var = tk.StringVar(value="")
-        ent = ttk.Entry(g1, textvariable=var, width=22, state="readonly")
-        ent.pack(side="left", padx=4)
-        cb = ttk.Button(g2, text="Copy address")
-        cb.configure(command=lambda: self.proxy_addr_menu(cb))
-        cb.pack(side="left", padx=2)
-        ttk.Button(g2, text="Port...", command=lambda: self.core_dialog()).pack(side="left", padx=2)
-        note = ttk.Label(g3, text="")
-        note.pack(side="left")
+        box = ttk.Combobox(g, textvariable=var, width=24, state="readonly", postcommand=self.proxy_addr_choices)
+        box.pack(side="left", padx=4)
+        box.bind("<<ComboboxSelected>>", lambda e: self.proxy_addr_selected())
+        box.bind("<MouseWheel>", lambda e: "break")          # چرخ موس نباید ناخواسته کپی کند
         self.speed_lbl = ttk.Label(bar)      # نمایش داده نمی‌شود (خواست کاربر)؛ سرعت فقط در نمودار/گیج بالاست
-        self._proxy_ui = {"var": var, "note": note, "last": None}
-        self.tip(ent, fa_text('Local proxy address (SOCKS5 + HTTP on the same port): enter it in any program with a proxy setting to route it through the chosen account. Works only while the core is on.'))
+        base = fa_text('Local proxy address (SOCKS5 + HTTP on the same port): enter it in any program with a proxy setting to route it through the chosen account. Works only while the core is on.')
+        tip = Tip(box, base, lambda: getattr(self, "_pal", None))
+        self._proxy_ui = {"var": var, "box": box, "tip": tip, "base": base, "last": None}
 
     def proxy_addr_ips(self):
         """IPهای LAN این کامپیوتر (برای وقتی Allow LAN روشن است)؛ آدرس TUN و loopback حذف می‌شوند."""
@@ -74,31 +75,31 @@
                     note += "   LAN: " + ", ".join(f"{ip}:{i['port']}" for ip in ips[:3])
         else:
             addr = "(random on start)"
-            note = fa_text('For a fixed port: Port...')
+            note = fa_text('For a fixed port: Settings > Core settings')
         if ui["last"] != (addr, note):
             ui["last"] = (addr, note)
             ui["var"].set(addr)
-            ui["note"].config(text=note)
+            ui["tip"].text = note + "\n" + ui["base"]        # وضعیت پورت/خروجی/LAN در راهنمای کمبو
 
-    def proxy_addr_menu(self, btn):
+    def proxy_addr_choices(self):
+        """لیست کمبو هنگام باز شدن ساخته می‌شود (IPهای LAN فقط وقتی لازم است خوانده شوند)."""
         i = self.proxy_addr_info()
-        if not i["port"]:
-            self.flash(fa_text('The port is not fixed; Start the core or set a fixed Mixed port with Port...'), 6)
-            return
-        m = tk.Menu(self, tearoff=0)
         hosts = ["127.0.0.1"] + (self.proxy_addr_ips() if i["lan"] else [])
-        for h in hosts:
-            for label, tpl in (("", "{h}:{p}"), ("SOCKS5  ", "socks5://{h}:{p}"), ("HTTP  ", "http://{h}:{p}")):
-                text = tpl.format(h=h, p=i["port"])
-                m.add_command(label=label + text, command=lambda t=text: self.proxy_addr_copy(t))
-            if h != hosts[-1]:
-                m.add_separator()
-        m.tk_popup(btn.winfo_rootx(), btn.winfo_rooty() + btn.winfo_height())
+        values = [tpl.format(h=h, p=i["port"]) for h in hosts
+                  for tpl in ("{h}:{p}", "socks5://{h}:{p}", "http://{h}:{p}")] if i["port"] else []
+        self._proxy_ui["box"].configure(values=values)
+        if not values:
+            self.flash(fa_text('The port is not fixed; start the core or set a fixed Mixed port in Settings > Core settings'), 6)
+
+    def proxy_addr_selected(self):
+        ui = self._proxy_ui
+        ui["box"].selection_clear()
+        self.proxy_addr_copy(ui["var"].get())
 
     def proxy_addr_copy(self, text):
         self.clipboard_clear()
         self.clipboard_append(text)
-        self.flash(f"Copied: {text}", 4)
+        self.toast(fa_text("Copied"), 2)
 
     def acc_proxy_use(self):
         """پورت پروکسی محلی را همین الان (بدون ری‌استارت هسته) از اکانت انتخاب‌شده رد کن."""

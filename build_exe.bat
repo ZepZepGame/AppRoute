@@ -27,6 +27,20 @@ if not exist "xray.zip" if exist "%XDL%" copy /y "%XDL%" "xray.zip" >nul
 if not exist "xray.zip" echo NOTE: xray.zip not found. The exe will NOT contain the Xray core. Download it once inside the app, then run this again.
 
 
+rem Tor client (our own code in core_tor\): build sm-tor.exe if Go is installed
+where go >nul 2>&1
+if errorlevel 1 (
+    echo NOTE: Go not found. An existing sm-tor.exe is used if there is one.
+) else (
+    pushd core_tor
+    go build -trimpath -o "..\sm-tor.exe" .
+    if errorlevel 1 ( popd & goto fail )
+    popd
+)
+if not exist "sm-tor.exe" echo NOTE: sm-tor.exe not found. The exe will NOT contain Tor.
+if not exist "psiphon.config" echo NOTE: psiphon.config not found next to this file. The exe will NOT contain a Psiphon config.
+if exist "psiphon.config" echo NOTE: psiphon.config WILL be inside the exe. Anyone who gets the exe can extract it.
+
 rem 2) tools: PyInstaller + optional cryptography (encrypted backups)
 %PY% -m pip install --upgrade pyinstaller cryptography pyyaml
 if errorlevel 1 (

@@ -95,10 +95,10 @@
         if events:
             self.acc_refresh()
 
-    def failover_toggle(self):
+    def failover_toggle(self, parent=None):
         on = bool(self.o_failover.get())
         if on and not messagebox.askyesno(
-                "Failover", fa_text('When on, if the active account of a Failover group fails several times in a row, programs move to a backup account automatically (no restart) and return once the main account is stable. The exit IP may change. Turn it on?'), parent=self):
+                "Failover", fa_text('When on, if the active account of a Failover group fails several times in a row, programs move to a backup account automatically (no restart) and return once the main account is stable. The exit IP may change. Turn it on?'), parent=parent or self):
             self.o_failover.set(False)
             return
         self.settings["failover_on"] = on
@@ -203,12 +203,14 @@
                 self.log(f"failover: revert error {type(res).__name__}")
         self.run_bg(job, done)
 
-    def failover_menu_build(self, menu):
-        m = tk.Menu(menu, tearoff=0)
+    def failover_box(self, parent, dlg):
+        """SZ6: بخش Failover داخل پنجره‌ی گروه‌های خودکار (قبلا زیرمنوی دکمه‌ی Add)."""
+        box = ttk.LabelFrame(parent, text="Failover", padding=8)
         self.o_failover = tk.BooleanVar(value=bool(self.settings.get("failover_on")))
-        m.add_checkbutton(label="Enabled (switch automatically)", variable=self.o_failover, command=self.failover_toggle)
-        m.add_command(label="Settings...", command=self.failover_dialog)
-        m.add_command(label="Status...", command=self.failover_status)
-        m.add_command(label="Revert all to primary", command=self.failover_revert)
-        menu.add_cascade(label="Failover", menu=m)          # زیرمجموعه‌ی دکمه‌ی Add
+        ttk.Checkbutton(box, text="Enabled (switch automatically)", variable=self.o_failover,
+                        command=lambda: self.failover_toggle(dlg)).pack(side="left", padx=(0, 10))
+        for text, cmd in (("Settings...", self.failover_dialog), ("Status...", self.failover_status),
+                          ("Revert all to primary", self.failover_revert)):
+            ttk.Button(box, text=text, command=cmd).pack(side="left", padx=3)
+        return box
 

@@ -151,48 +151,37 @@
         mb.add_cascade(label="View", menu=self.view_menu)
         mt = tk.Menu(mb, tearoff=0)
         adv = self.ui_advanced()                                                         # Y3: در Simple موارد تونل/Lockdown در منو نیست (فقط دیده نمی‌شوند)
-        mt.add_command(label="Kill all running", command=self.kill_all)
-        mt.add_command(label="Reset all timers", command=self.reset_all)
+        # MN-R3: گروه‌ها: ویرایش | اتصال | پشتیبان و ارسال | بقیه
+        mt.add_command(label="Undo  (Ctrl+Z)", command=self.history_step)
+        mt.add_command(label="Redo  (Ctrl+Y)", command=lambda: self.history_step(False))
+        mt.add_command(label="Find program...", accelerator="Ctrl+F", command=self.find_program)
+        self.bind("<Control-f>", lambda e: self.tbl_find())            # TB2 (290)
+        mt.add_separator()
+        FA_UI.setdefault("Connect at any cost...", "اتصال به هر قیمتی...")
+        mt.add_command(label="Connect at any cost...", command=self.force_window)        # FC9
         if adv:
-            dg = tk.Menu(mt, tearoff=0)                                                  # MN5
-            dg.add_command(label="Diagnose selected", command=self.diagnose)
-            dg.add_command(label="Verify tunnel (selected)", command=self.verify_tunnel)
-            dg.add_command(label="Diagnose tunnel...", command=self.tunnel_diagnose)
-            mt.add_cascade(label="Diagnose", menu=dg)
+            mt.add_command(label="Diagnose tunnel...", command=self.tunnel_diagnose)        # SZ8: همه‌ی بررسی‌ها در یک دستور
+            mt.add_command(label="Connections", command=lambda: self.live_show("conn"))        # RQ7
+            mt.add_command(label="Connection log", command=lambda: self.live_show("log"))
             ml = tk.Menu(mt, tearoff=0)                                                  # U11: فقط عمل‌های فوری؛ تنظیم‌ها توی Settings
             ml.add_command(label="Restore internet", command=self.lockdown_turn_off)
             ml.add_command(label="Status...", command=self.lockdown_status)
             ml.add_command(label="Verify lockdown", command=self.lockdown_verify)
             ml.add_command(label="Remove all locks...", command=self.remove_all_locks)
-            ml.add_separator()
-            ml.add_command(label="Lockdown settings...", command=lambda: self.settings_dialog("tunnel"))
             mt.add_cascade(label="Lockdown", menu=ml)
-        mt.add_command(label="Command palette...", accelerator="Ctrl+K", command=self.palette)
-        self.bind("<Control-k>", lambda e: self.palette())
-        mt.add_command(label="Statistics...", command=self.stats_dialog)
+        mt.add_separator()
         mt.add_command(label="Backup & Restore...", command=self.bk_dialog)
         self.share_fa()                                      # SH4: ارسال/دریافت در حالت ساده هم در دسترس است
         mt.add_command(label="Send to another system...", command=self.share_dialog)
         mt.add_command(label="From shared file (.arshare)...", command=self.share_open)
-        mt.add_command(label="Find program...", accelerator="Ctrl+F", command=self.find_program)
-        self.bind("<Control-f>", lambda e: self.find_program() if self.current_tab() == "programs" else None)
-        mb.add_cascade(label="Tools", menu=mt)
-        mt.add_separator()                                                               # MN4
-        mt.add_command(label="Undo  (Ctrl+Z)", command=self.history_step)
-        mt.add_command(label="Redo  (Ctrl+Y)", command=lambda: self.history_step(False))
         mt.add_separator()
+        mt.add_command(label="Kill all running", command=self.kill_all)
+        mt.add_command(label="Reset all timers", command=self.reset_all)
+        mt.add_command(label="Statistics...", command=self.stats_dialog)
+        mt.add_command(label="Command palette...", accelerator="Ctrl+K", command=self.palette)
+        self.bind("<Control-k>", lambda e: self.palette())
         mt.add_command(label="Restart as administrator", command=self.restart_admin)
-        for en, fa in (("Test crash", "تست کرش"), ("Test error (program stays open)", "تست خطا (برنامه باز می‌ماند)"),
-                       ("Test hard crash (program closes)", "تست کرش واقعی (برنامه بسته می‌شود)"),
-                       ("The program will close at once, as in a real crash. Continue?",
-                        "برنامه مثل یک کرش واقعی فورا بسته می‌شود. ادامه می‌دهید؟")):
-            FA_UI.setdefault(en, fa)
-        tc = tk.Menu(mt, tearoff=0)
-        tc.add_command(label="Test error (program stays open)", command=self.test_crash_python)
-        tc.add_command(label="Test hard crash (program closes)", command=self.test_crash_hard)
-        mt.add_cascade(label="Test crash", menu=tc)
-        if adv:
-            mt.add_command(label="Remove all old proxy firewall rules", command=self.fw_remove_all)
+        mb.add_cascade(label="Tools", menu=mt)
         na = tk.Menu(mb, tearoff=0)                                                      # 375
         self.yt_menu_fill(na)
         mb.add_cascade(label="No-account access", menu=na)
@@ -303,7 +292,7 @@
     # V3: ترتیب پیش‌فرض: Name | Loc | Protocol | Speed | Delay | Ping | بقیه؛ عرض Name کوچک‌تر
     ACC_COLS = (("star", "★", 30), ("name", "Name", 100), ("loc", "Loc", 45), ("status", "Status", 80), ("protocol", "Protocol", 85), ("speed", "Speed", 85),
                 ("delay", "Delay", 70), ("ping", "Ping", 60), ("health", "Health", 95), ("apps", "Programs", 150), ("address", "Address", 180),
-                ("port", "Port", 60), ("network", "Network", 75), ("tls", "TLS", 65), ("group", "Group/Sub", 120),
+                ("port", "Port", 60), ("network", "Network", 75), ("tls", "TLS", 65), ("chain", "Chain", 60),
                 ("speed_up", "Upload", 70), ("country", "Country/IP", 130), ("isp", "ISP", 150), ("dns", "Exit DNS", 180))
 
     def build_tunnel_tab(self, parent):
@@ -312,17 +301,20 @@
         head.pack(fill="x", padx=8, pady=(8, 4))
         top = WrapBar(head)                                     # 7.1: وضعیت هسته
         top.pack(fill="x")
-        top.fill_gaps = True
         g_state, g_btns = top.add_group(), top.add_group()
-        g_all, g_sp = top.add_group(), top.add_group()          # گروه‌های کوچک: هر کدام جدا به ردیف بعد می‌رود و جای خالی نمی‌ماند
+        g_all, g_sp, g_rules = top.add_group(), top.add_group(), top.add_group()   # RQ6: بعد از Restart؛ جا نبود = دانه‌دانه ردیف بعد
         self.core_pick_build(g_state)                           # کومبوی انتخاب هسته + وضعیت
         self.core_lbl = ttk.Label(g_state, text="...")
         self.core_lbl.pack(side="left")
-        self.core_btns = {k: ttk.Button(g_btns, text=k, command=lambda kk=k: self.core_action(kk))
-                          for k in ("Start", "Stop", "Restart")}
+        self._core_what = "Start"                               # کلید تکی: Start وقتی هسته خاموش است، Stop وقتی روشن
+        self.core_btns = {"Toggle": ttk.Button(g_btns, text="Start", width=8, style="Big.Accent.TButton",
+                                               command=lambda: self.core_action(self._core_what)),
+                          "Restart": ttk.Button(g_btns, text="Restart", command=lambda: self.core_action("Restart"))}
         for b in self.core_btns.values():
             b.pack(side="left", padx=2)
-        self.tun_all_btn = ttk.Button(g_all, text="", command=self.tunnel_all_toggle)      # P5
+        self.v_tunnel_all = tk.BooleanVar(value=bool(self.settings.get("tunnel_all")))
+        self.tun_all_btn = ttk.Checkbutton(g_all, text="System tunnel", variable=self.v_tunnel_all, style="Switch.TCheckbutton",
+                                           command=lambda: (self.tunnel_all_toggle(), self.tunnel_all_button_sync()))   # P5/ZH8
         self.tun_all_btn.pack(side="left", padx=2)
         self.help_attach(self.tun_all_btn, "set:tunnel_all")                                  # Y10
         self.tunnel_all_button_sync()
@@ -333,14 +325,16 @@
         self.i18n_combo(sp_box, self.v_sysproxy, SYSPROXY_LABELS)                             # UI3-9
         self.help_attach(sp_box, "set:sysproxy")                                              # Y10
         sp_box.bind("<<ComboboxSelected>>", lambda e: self.sysproxy_selected())
-        self.sys_rules_build(g_sp)                                                          # قانون‌های تونل کل سیستم
-        self.tdash_build(head)
-        self.proxy_addr_build(head)                             # W1: آدرس/پورت پروکسی محلی                                # 10.7: داشبورد Protected/delay/نمودار/گیج
+        self.sys_rules_build(g_rules)                                                       # قانون‌های تونل کل سیستم
+        self.proxy_addr_build(top)                              # W1: کمبوی آدرس پروکسی محلی
+        self.tdash_build(head)                                  # 10.7: داشبورد Protected/delay/نمودار/گیج
         body = ttk.Frame(parent, style="Panel.TFrame", padding=6)
         body.pack(fill="both", expand=True, padx=8, pady=(4, 8))
-        self.tun_status = MsgLabel(body, anchor="w")
-        self.tun_status.pack(side="bottom", fill="x")
-        self.tun_nb = ttk.Notebook(body)
+        self.trep_dock(body)                                     # TP2/TP3: متن و نوار تست در یک خط، پایین تب
+        self.tun_status = MsgLabel(self.test_dock, anchor="w", width=1)     # width=1: متن بلند نوار را هل ندهد
+        self.tun_status.grid(row=0, column=0, sticky="ew")
+        self.trep_click(self.tun_status)
+        self.tun_nb = ttk.Notebook(body, style="Sub.TNotebook")     # ZH5
         self.tun_nb.pack(fill="both", expand=True)
         pages = []
         self.chain_fa()                                          # ترجمه‌ی «Chain» باید پیش از ساخت تب ثبت شود
@@ -349,13 +343,15 @@
             self.tun_nb.add(pages[-1], text=f" {title} ")
         self._sub_sig = None
         self.build_subs_page(pages[1])
-        self.build_live_page(pages[2])
+        self.build_live_page()                                   # RQ7: پنجره‌های جدا
         self.build_accounts_page(pages[0])
         self.map_page = pages[3]
         self.acc_map(pages[3])                                  # نقشه تب مجزا (قبلا پنجره‌ی جدید)؛ بعد از acc_tree
         self.chain_tab_build(pages[4])                          # CH4
+        self.tun_nb.hide(pages[1])                              # SZ11: کارها در سرگروه‌های تب Accounts است؛ شماره‌ی تب‌ها عوض نمی‌شود
+        self.tun_nb.hide(pages[2])                              # RQ7
         sub = self.settings.get("tun_sub")                      # 7.16: زیرتب فعال
-        if sub in (1, 2, 3, 4):
+        if sub in (3, 4):                                       # select روی تب پنهان آن را برمی‌گرداند
             self.tun_nb.select(pages[sub])
         self.tun_nb.bind("<<NotebookTabChanged>>", self.on_tun_sub_changed)
         self._core_busy = self._speed_busy = False
@@ -377,31 +373,48 @@
         box = ttk.Frame(page)
         box.pack(fill="both", expand=True)
         ids = [c[0] for c in self.ACC_COLS]
-        tv = self.acc_tree = ttk.Treeview(box, columns=ids, show="headings", selectmode="extended")
+        tv = self.acc_tree = ttk.Treeview(box, columns=ids, show="tree headings", selectmode="extended")     # AG2: درختی مثل Traffic
+        tv.heading("#0", text="Name", command=lambda: self.acc_sort_by("name"))
+        tv.column("#0", width=240, minwidth=120, stretch=False)
         for cid, title, width in self.ACC_COLS:
             tv.heading(cid, text=title, command=lambda c=cid: self.acc_sort_by(c))
             tv.column(cid, width=width, minwidth=30, stretch=False)
         vsb = ttk.Scrollbar(box, orient="vertical", command=tv.yview)
         hsb = ttk.Scrollbar(box, orient="horizontal", command=tv.xview)
         tv.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
+        tv.bind("<<TreeviewSelect>>", self.acc_group_info, add="+")
+        tv.bind("<space>", lambda e: self.acc_toggle(tv.focus()) or "break")     # باز/بسته فقط از مسیر خودمان (ذخیره می‌شود)
         tv.grid(row=0, column=0, sticky="nsew")
         vsb.grid(row=0, column=1, sticky="ns")
         hsb.grid(row=1, column=0, sticky="ew")
         box.rowconfigure(0, weight=1)
         box.columnconfigure(0, weight=1)
-        for tag, color in (("good", "#1b7f3b"), ("mid", "#9a6b00"), ("bad", "#b3261e"), ("via", "#7b2fbf")):
+        for tag, color in (("good", "#1b7f3b"), ("mid", "#9a6b00"), ("bad", "#b3261e"), ("via", "#7b2fbf"), ("held", "#888888")):
             tv.tag_configure(tag, foreground=color)
         tv.bind("<Control-v>", lambda e: self.acc_paste())
         tv.bind("<Button-3>", self.acc_context)
         tv.bind("<Delete>", lambda e: self.acc_delete())
         tv.bind("<Return>", lambda e: self.acc_set_default())
         tv.bind("<F2>", lambda e: self.acc_edit())
+        tv.bind("<Right>", lambda e: self.acc_toggle(tv.focus(), True))
+        tv.bind("<Left>", lambda e: self.acc_toggle(tv.focus(), False))
         tv.bind("<F5>", lambda e: self.acc_test("real", "selected"))
         tv.bind("<Double-1>", self.acc_dblclick)
         tv.bind("<Control-a>", lambda e: self.acc_select("all"))
         tv.bind("<Control-c>", lambda e: self.acc_copy())
         tv.bind("<Control-KeyPress>", self.acc_ctrl_key)          # کیبورد فارسی / Caps Lock
+        tv.bind("<KeyPress>", self.acc_plain_key)                 # RQ9
+        tv.bind("<BackSpace>", lambda e: self.acc_delete())
+        tv.bind("<Escape>", self.acc_escape)
         widths = self.settings.get("acc_widths") or {}
+        if not self.settings.get("acc_namefix"):                  # Name پیش‌تر کش‌می‌آمد و همان عرض پهن ذخیره شده
+            widths = {k: v for k, v in widths.items() if k != "#0"}
+            self.settings["acc_widths"] = widths
+            self.settings["acc_namefix"] = True
+            self.save_soon()
+        tv._deco.row_tag = "grp"                                   # خط جداکننده‌ی هر اشتراک (157d)
+        if isinstance(widths.get("#0"), int):
+            tv.column("#0", width=max(120, min(2000, widths["#0"])))
         for cid, _t, _w in self.ACC_COLS:
             if isinstance(widths.get(cid), int) and not (cid == "name" and widths[cid] == 200):      # V3: عرض قدیمی پیش‌فرض Name (200) = دست‌نخورده؛ پیش‌فرض جدید اعمال می‌شود
                 tv.column(cid, width=max(30, min(2000, widths[cid])))
@@ -412,34 +425,50 @@
         tv.bind("<ButtonRelease-1>", self.health_click, add="+")          # Y16: کلیک روی سلول Health = دلیل
         self.acc_apply_columns()
         self.acc_q.trace_add("write", lambda *a: self.acc_refresh())
-        self.acc_group_box.bind("<<ComboboxSelected>>", lambda e: self.acc_refresh())
 
     def acc_search_build(self, bar):
         ttk.Label(bar, text="Search:").pack(side="left")
         self.acc_q = tk.StringVar()
-        ttk.Entry(bar, textvariable=self.acc_q, width=18).pack(side="left", padx=4)
-        self.acc_group = tk.StringVar(value="All")
-        self.acc_group_box = ttk.Combobox(bar, textvariable=self.acc_group, state="readonly", width=12)
-        self.acc_group_box.pack(side="left", padx=2)
+        self.acc_q_entry = ttk.Entry(bar, textvariable=self.acc_q, width=18)
+        self.acc_q_entry.pack(side="left", padx=4)
         self.acc_health = tk.StringVar(value=self.ACC_HEALTH_ALL)                 # Y16: فیلتر سلامت (نمادهای همان ستون Health)
         hb = ttk.Combobox(bar, textvariable=self.acc_health, state="readonly", width=10,
                           values=(self.ACC_HEALTH_ALL, "\u2714", "\u26a0", "\u2716", "\u25cb"))
         hb.pack(side="left", padx=2)
         self.i18n_combo(hb, self.acc_health, (self.ACC_HEALTH_ALL, "\u2714", "\u26a0", "\u2716", "\u25cb"))      # UI3-9
-        self.i18n_combo(self.acc_group_box, self.acc_group, ("All",), static=False)
         hb.bind("<<ComboboxSelected>>", lambda e: self.acc_refresh())
         self.help_attach(hb, "col:health")
 
     def acc_ctrl_key(self, e):
-        """روی ویندوز keycode = کلید فیزیکی، پس با چیدمان فارسی هم کار می‌کنه."""
-        key = {65: "a", 67: "c", 86: "v"}.get(e.keycode) if IS_WIN else e.keysym.lower()
-        fn = {"a": lambda: self.acc_select("all"), "c": self.acc_copy, "v": self.acc_paste}.get(key)
+        """RQ9: میانبرهای v2rayN. روی ویندوز keycode = کلید فیزیکی، پس با چیدمان فارسی هم کار می‌کنه."""
+        key = chr(e.keycode).lower() if IS_WIN and 65 <= e.keycode <= 90 else e.keysym.lower()
+        fn = {"a": lambda: self.acc_select("all"), "c": self.acc_copy, "v": self.acc_paste,
+              "d": self.acc_edit, "o": lambda: self.acc_test("tcp", "selected"),
+              "r": lambda: self.acc_test("real", "selected"), "t": lambda: self.acc_speed("selected"),
+              "e": lambda: self.acc_full_test("selected"), "s": self.qr_from_screen}.get(key)
         if fn:
             fn()
             return "break"
 
+    def acc_plain_key(self, e):
+        """RQ9: T/U/D/B = اول/بالا/پایین/آخر (بدون Ctrl و Alt)."""
+        if e.state & (0x4 | (0x20000 if IS_WIN else 0x8)):
+            return None
+        key = chr(e.keycode).lower() if IS_WIN and 65 <= e.keycode <= 90 else e.keysym.lower()
+        delta = {"t": -len(self.tstore.accounts), "u": -1, "d": 1, "b": len(self.tstore.accounts)}.get(key)
+        if delta:
+            self.acc_move(delta)
+            return "break"
+
+    def acc_escape(self, _e=None):
+        """RQ9: Esc = توقف تست در حال اجرا."""
+        if self._test_busy:
+            self.acc_test_cancel()
+            return "break"
+
     def acc_store_widths(self):
         widths = {c[0]: int(self.acc_tree.column(c[0], "width")) for c in self.ACC_COLS}
+        widths["#0"] = int(self.acc_tree.column("#0", "width"))
         old = self.settings.get("acc_widths") or {c[0]: c[2] for c in self.ACC_COLS}
         if widths != old:
             self.settings["acc_widths"] = widths
@@ -503,7 +532,12 @@
 
     def acc_apply_columns(self):
         hidden = self.settings.get("acc_hidden") or []
-        self.acc_tree["displaycolumns"] = [c[0] for c in self.ACC_COLS if c[0] not in hidden]
+        shown = [c[0] for c in self.ACC_COLS if c[0] not in hidden and c[0] != "name"]     # نام = #0
+        self.acc_tree["displaycolumns"] = shown
+        # جای خالی جدول را آخرین ستون پر می‌کند؛ Name کش نمی‌آید تا کاربر بتواند عرضش را تنظیم کند
+        self.acc_tree.column("#0", stretch=not shown)
+        for c in self.ACC_COLS:
+            self.acc_tree.column(c[0], stretch=bool(shown) and c[0] == shown[-1])
 
     def acc_column_menu(self, e):
         """راست‌کلیک روی هدر = مخفی/نمایش ستون‌ها."""
@@ -516,7 +550,7 @@
             if dc == ["#all"]:
                 dc = list(self.acc_tree["columns"])
             n = int(self.acc_tree.identify_column(e.x).lstrip("#") or 0)
-            hc = dc[n - 1] if 1 <= n <= len(dc) else ""
+            hc = "name" if n == 0 else dc[n - 1] if n <= len(dc) else ""
         except (tk.TclError, ValueError, IndexError):
             hc = ""
         if hc and f"col:{hc}" in self.HELP_TIPS:
@@ -552,14 +586,14 @@
         used = " · Xray" if st and a.get("core_used") == "xray" else ""     # 7.4: کدام هسته
         hcell, _hlvl, hwhy = self.health_cell(a)                    # Y16
         self._health_why[a["id"]] = hwhy
-        group = subs.get(a.get("sub_id")) or a.get("group") or ""
+        group = subs.get(a.get("sub_id")) or a.get("group") or ""      # فقط برای فیلتر و جستجو (ستون ندارد)
         hops = (chain_of or {}).get(a["id"])                        # TN1: اکانت حلقه‌ی کدام زنجیره(ها) است
-        if hops:
-            group = (group + " · " if group else "") + fa_text("\u26d3 {0}").format(", ".join(hops))
-        row = {"star": "★" if a["id"] == default else "", "name": a["name"], "protocol": a["protocol"],
+        chain = fa_text("\u26d3 {0}").format(", ".join(hops)) if hops else ""
+        proto = "hola" if str(a.get("path")).startswith("hola:") else a["protocol"]     # Hola داخلی همان نوع opera است
+        row = {"star": "★" if a["id"] == default else "", "name": a["name"], "protocol": proto,
                "address": a["address"], "port": a["port"], "network": a["network"], "tls": a["tls"],
                "loc": (account_geo(a) or {}).get("cc", "--"),
-               "group": group, "delay": delay if delay > 0 else "",
+               "group": group, "chain": chain, "delay": delay if delay > 0 else "",
                "ping": (a.get("ping_ms") or "") if (a.get("ping_ms") or 0) > 0 else "",
                "apps": self.acc_apps_text(a["id"]), "health": hcell,
                "speed": a.get("speed_down") or "", "speed_up": a.get("speed_up") or "", "country": " ".join(filter(None, (a.get("country"), a.get("exit_ip")))),
@@ -567,11 +601,81 @@
                "status": (st if st.startswith("OK") else fa_text(st)) + used}      # V4: «OK» نشانه‌ی سلامت می‌ماند (در FA_UI «OK» = دکمه‌ی تأیید)
         via = a.get("via_ms") or 0
         if via > 0:                       # جواب از طریق زنجیره: نشان ⛓ و رنگ جدا
-            row.update(delay=f"\u26d3 {via}", status="OK \u26d3")
+            row.update(delay=f"\u26d3 {via}", status=" ".join(filter(None, ("OK \u26d3", self.via_names(a)))))
             tag = "via"
         return row, tag
 
     _acc_shown = {}
+
+    # ---------- اکانت‌ها زیر اشتراک خودشان (مثل تب اشتراک‌ها) ----------
+    DEFAULT_SETTINGS.setdefault("acc_closed", [])      # گروه‌های بسته؛ پیش‌فرض همه باز
+    FA_UI.setdefault("Other accounts", "اکانت‌های دیگر")
+    _acc_view = []          # همه‌ی اکانت‌های بعد از فیلتر (گروه بسته هم)
+    _acc_members = {}       # «g:<sub id>» -> اکانت‌های آن گروه؛ «g:» = اکانت‌های دیگر
+
+    def acc_expand(self, rows):
+        """انتخاب -> id اکانت‌ها. سرگروه = همه‌ی گروه، مگر وقتی بعضی ردیف‌های خودش هم انتخاب است."""
+        picked, out = set(rows), []
+        for i in rows:
+            if i.startswith("h:"):               # ذخیره‌ها فقط دیدنی‌اند
+                continue
+            mine = self._acc_members.get(i)
+            if mine is None:
+                out.append(i)
+            elif not picked.intersection(mine):
+                out += mine
+        return list(dict.fromkeys(out))
+
+    def acc_header_focus(self):
+        sel = self.acc_tree.selection()
+        return sel[0] if len(sel) == 1 and sel[0] in self._acc_members else ""
+
+    def acc_reveal(self, ids):
+        """قبل از انتخاب از بیرون (نقشه، سریع‌ترین): گروه بسته‌ی این اکانت‌ها باز شود."""
+        ids = set(ids)
+        closed = set(self.settings.get("acc_closed") or [])
+        need = closed & {h[2:] for h, mine in self._acc_members.items() if ids.intersection(mine)}
+        if need:
+            self.settings["acc_closed"] = sorted(closed - need)
+            self.save_soon()
+            self.acc_refresh()
+
+    # ---------- SZ10: متن مشخصات سرگروه اشتراک (پایین تب نشان داده می‌شود) ----------
+    for _en, _fa in (("{0} accounts", "{0} حساب"), ("OK {0}", "سالم {0}"), ("updated {0}", "به‌روزرسانی {0}"),
+                     ("via {0}", "از پشت {0}"), ("used {0} GB", "مصرف {0} گیگابایت"), ("expires {0}", "انقضا {0}"),
+                     ("auto every {0} min", "خودکار هر {0} دقیقه"), ("auto off", "خودکار خاموش"), ("Updating...", "در حال به‌روزرسانی...")):
+        FA_UI.setdefault(_en, _fa)
+    _acc_head_text = {}
+
+    @staticmethod
+    def acc_head_text(sign, title, count, healthy, sub=None, via="", busy=False):
+        """-> «− نام  (تعداد · سالم · سرور · وضع لینک · آخرین به‌روزرسانی · via · مصرف · انقضا · خودکار · وضعیت)»."""
+        def when(t, f):
+            try:
+                return time.strftime(f, time.localtime(t)) if t else ""
+            except (ValueError, OverflowError, OSError):
+                return ""
+        parts = [fa_text("{0} accounts").format(count), fa_text("OK {0}").format(healthy)]
+        if sub:
+            host = "Psiphon" if sub.get("psiphon") else urllib.parse.urlsplit(sub.get("url") or "").hostname
+            got = sub.get("got_via")
+            got = "" if got is None else "⛓ " + got if got else fa_text("Direct link")
+            status = fa_text("Updating...") if busy else sub.get("last_error") or ("" if sub.get("enabled", True) else fa_text("auto off"))
+            parts += [host, got]
+            if when(sub.get("last_update"), "%m-%d %H:%M"):
+                parts.append(fa_text("updated {0}").format(when(sub.get("last_update"), "%m-%d %H:%M")))
+            if via:
+                parts.append(fa_text("via {0}").format(via))
+            if sub.get("reserve"):
+                parts.append(fa_text("Reserved"))
+            if sub.get("total"):
+                parts.append(fa_text("used {0} GB").format(f"{(sub.get('used') or 0) / 1e9:.1f} / {sub['total'] / 1e9:.1f}"))
+            if when(sub.get("expire"), "%Y-%m-%d"):
+                parts.append(fa_text("expires {0}").format(when(sub.get("expire"), "%Y-%m-%d")))
+            if sub.get("interval_min"):
+                parts.append(fa_text("auto every {0} min").format(sub["interval_min"]))
+            parts.append(status)
+        return f"{sign} {title}  ({' · '.join(str(p) for p in parts if p)})"
 
     def acc_refresh(self):
         self._health_why = {}                                       # Y16: سلامت اکانت‌ها (IP واقعی را یک‌بار در شروع می‌گیرد)
@@ -580,19 +684,24 @@
         chain_of = self.chain_membership()                        # TN1: اکانت حلقه‌ی کدام زنجیره است
         with self.tstore.lock:
             subs = {s["id"]: s["name"] for s in self.tstore.data["subs"]}
+            sub_info = {s["id"]: dict(s) for s in self.tstore.data["subs"]}       # SZ10
+            names = {a["id"]: a.get("name") for a in self.tstore.accounts}
+            sub_health = {}
+            for a in self.tstore.accounts:
+                h = sub_health.setdefault(a.get("sub_id") or "", [0, 0, False])     # [همه، سالم، تست‌شده]
+                h[0] += 1
+                h[1] += (a.get("delay_ms") or 0) > 0
+                h[2] = h[2] or bool(a.get("last_test"))
             default = self.tstore.data.get("default_account")
             rows = [(a["id"], *self.acc_row(a, subs, default, chain_of)) for a in self.tstore.accounts]
+            sub_order = [s["id"] for s in self.tstore.data["subs"]]
+            owner = {a["id"]: a.get("sub_id") or "" for a in self.tstore.accounts}
             rows = self.chain_rows() + rows                        # CH5
         total = len(rows)
-        groups = [ui_word("All")] + sorted({r["group"] for _i, r, _t in rows if r["group"]})
-        self.acc_group_box["values"] = groups
-        if self.acc_group.get() not in groups:
-            self.acc_group.set(ui_word("All"))
-        q, g = self.acc_q.get().strip().lower(), ui_canon(self.acc_group.get())
+        q = self.acc_q.get().strip().lower()                       # SZ5: جستجو نام اشتراک/گروه را هم پیدا می‌کند
         hs = ui_canon(self.acc_health.get()) if hasattr(self, "acc_health") else self.ACC_HEALTH_ALL
         hs = None if hs == self.ACC_HEALTH_ALL else hs                 # Y16: فیلتر سلامت
-        rows = [x for x in rows if (g == "All" or x[1]["group"] == g)
-                and (hs is None or str(x[1].get("health") or "").lstrip()[:1] == hs)
+        rows = [x for x in rows if (hs is None or str(x[1].get("health") or "").lstrip()[:1] == hs)
                 and (not q or q in " ".join(str(v) for v in x[1].values()).lower())]
         col, rev = self.settings.get("acc_sort") or ["", False]
         if col:
@@ -605,25 +714,13 @@
                 return v if isinstance(v, (int, float)) else str(v).lower()
             full.sort(key=sort_key, reverse=rev)
             rows = full + [x for x in rows if x[1].get(col) in ("", None, "--")]      # خالی‌ها (و «--» نامعلوم) همیشه آخر      # خالی‌ها همیشه آخر
-        tv = self.acc_tree
-        order = tuple(i for i, _r, _t in rows)
-        cells = {i: ([r[c[0]] for c in self.ACC_COLS], (tag,) if tag else ()) for i, r, tag in rows}
-        shown = self._acc_shown
-        if shown.get("") == get_lang() and tv.get_children() == order:        # همان ردیف‌ها: فقط تغییرکرده‌ها (با هزاران اکانت سریع)
-            for iid in order:
-                if shown.get(iid) != cells[iid]:
-                    tv.item(iid, values=cells[iid][0], tags=cells[iid][1])
-        else:
-            sel = set(tv.selection())
-            tv.delete(*tv.get_children())
-            for iid in order:
-                tv.insert("", "end", iid=iid, values=cells[iid][0], tags=cells[iid][1])
-            tv.selection_set([i for i in order if i in sel])
-        cells[""] = get_lang()
-        self._acc_shown = cells
+        filtering = bool(q) or hs is not None
+        keep = {s for s in sub_order if not filtering or (hs is None and q in str(subs.get(s)).lower())}
+        self.acc_tree_show(rows, owner, sub_order, sub_info, sub_health, subs, names, filtering, keep)     # AG2 (391)
         self.acc_hint_update(total, len(rows))              # Y9
         if not self._test_busy:                          # وسط تست، متن پیشرفت نباید بازنویسی بشه
             self.tun_status.config(text=f"{len(rows)} / {total} accounts")
+            self.acc_group_info()                        # سرگروه انتخاب است = مشخصات اشتراک
 
     def acc_paste(self):
         added, skipped, _rep, errs = self.tunnel_import_clipboard()

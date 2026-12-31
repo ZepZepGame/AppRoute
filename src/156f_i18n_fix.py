@@ -119,6 +119,17 @@ for _k, _v in {
     "Update manifest URL": "نشانی فهرست آپدیت", "Report URL": "نشانی گزارش", "English": "انگلیسی",
 }.items():
     FA_UI.setdefault(_k, _v)
+for _k, _v in {                                   # OH10: متن‌های بدون ترجمه (audit_i18n)
+    "Lock options": "گزینه‌های قفل",
+    "Paste from clipboard": "چسباندن از کلیپ‌بورد",
+    "Use": "استفاده",
+    "v2rayN file (guiNDB.db / guiNConfig.json)...": "فایل برنامه‌ی وی‌توری (guiNDB.db / guiNConfig.json)...",
+    "For a separate tunnel account per item (several countries at once, no core restart): just pick the tunnel account. For Chrome/Edge/Brave tick Isolated profile or give a separate User Data dir; VS Code is isolated automatically; for Firefox give a separate Profile (one per item); for Claude Desktop the account name is enough. Without these, the tunnel covers the whole exe, all profiles get one account and Kill closes all windows. If the program is already open, the Running state may be inaccurate.":
+        "برای اکانت تونل جدا برای هر مورد (چند کشور هم‌زمان، بدون راه‌اندازی دوباره‌ی هسته)، فقط اکانت تونل را انتخاب کنید. برای کروم و مرورگرهای مشابه، «پروفایل جدا» را تیک بزنید یا پوشه‌ی اطلاعات کاربر جدا بدهید. ویرایشگر کد خودکار جدا می‌شود. برای فایرفاکس به هر مورد یک پروفایل جدا بدهید. برای برنامه‌ی دسکتاپ کلاد، نام اکانت کافی است. بدون این‌ها تونل کل فایل اجرایی را می‌گیرد، همه‌ی پروفایل‌ها یک اکانت می‌گیرند و بستن اجباری همه‌ی پنجره‌ها را می‌بندد. اگر برنامه از قبل باز باشد، وضعیت اجرا شاید دقیق نباشد.",
+    "An unexpected error occurred; details are in crash.log.\n\n":
+        "یک خطای پیش‌بینی‌نشده رخ داد؛ جزئیات در crash.log ثبت شد.\n\n",
+}.items():
+    FA_UI.setdefault(_k, _v)
 _FA_FIXED = set()
 
 

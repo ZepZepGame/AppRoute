@@ -21,6 +21,16 @@ def box_cells(x0, y0, x1, y1, cols, cell_w, cell_h, count, pad=3):
     return out
 
 
+def visible_rows(tv, parent=""):
+    """ردیف‌های دیده‌شده‌ی Treeview به ترتیب (فرزند ردیف‌های باز هم)."""
+    out = []
+    for row in tv.get_children(parent):
+        out.append(row)
+        if tv.tk.getboolean(tv.item(row, "open")):
+            out += visible_rows(tv, row)
+    return out
+
+
 class DragSelect:
     """کادر درگ برای همه‌ی Treeviewهای selectmode=extended (جدول اصلی و دیالوگ‌ها).
     Treeviewای که tv._row_drag دارد (درگ روی ردیف = جابه‌جایی) فقط از فضای خالی کادر می‌کشد.
@@ -31,6 +41,84 @@ class DragSelect:
         app.bind_class("Treeview", "<ButtonPress-1>", self.press, add="+")
         app.bind_class("Treeview", "<B1-Motion>", self.motion, add="+")
         app.bind_class("Treeview", "<ButtonRelease-1>", self.release, add="+")
+        self.anchors = {}                                  # کلیدهای انتخاب ویندوز
+        app.bind_class("Treeview", "<Shift-ButtonPress-1>", self.shift_click)
+        app.bind_class("Treeview", "<Control-ButtonPress-1>", self.ctrl_click)
+        for key in ("Up", "Down", "Home", "End", "Prior", "Next"):
+            app.bind_class("Treeview", f"<Shift-{key}>", lambda e, k=key: self.shift_key(e, k))
+        app.bind_class("Treeview", "<Control-KeyPress>", self.ctrl_key)
+
+    def anchor_of(self, tv):
+        """نقطه‌ی شروع بازه: آخرین کلیک؛ اگر دیگر انتخاب نیست، ردیف فوکوس یا اولین انتخاب."""
+        sel = tv.selection()
+        for row in (self.anchors.get(str(tv)), tv.focus()):
+            if row and row in sel:
+                return row
+        return sel[0] if sel else ""
+
+    def extend(self, tv, row, add=False):
+        rows = visible_rows(tv)
+        anchor = self.anchor_of(tv)
+        if anchor not in rows:
+            anchor = row
+        a, b = sorted((rows.index(anchor), rows.index(row)))
+        self.anchors[str(tv)] = anchor
+        tv.selection_set(rows[a:b + 1]) if not add else tv.selection_add(rows[a:b + 1])
+        tv.focus(row)
+        tv.see(row)
+
+    def shift_click(self, e):
+        tv = e.widget
+        row = tv.identify_row(e.y)
+        if not row or tv.identify_region(e.x, e.y) not in ("cell", "tree"):
+            return None
+        tv.focus_set()
+        if str(tv.cget("selectmode")) == "extended":
+            self.extend(tv, row, bool(e.state & 0x4))     # Ctrl+Shift = افزودن بازه
+        else:
+            tv.selection_set([row])
+        return "break"
+
+    def ctrl_click(self, e):
+        tv = e.widget
+        if e.state & 0x1:
+            return self.shift_click(e)
+        row = tv.identify_row(e.y)
+        if not row or tv.identify_region(e.x, e.y) not in ("cell", "tree"):
+            return self.press(e)                          # Ctrl+کادر از فضای خالی
+        tv.focus_set()
+        if str(tv.cget("selectmode")) == "extended":
+            tv.selection_toggle([row])
+        else:
+            tv.selection_set([row])
+        tv.focus(row)
+        self.anchors[str(tv)] = row
+        return "break"
+
+    def shift_key(self, e, key):
+        tv = e.widget
+        rows = visible_rows(tv)
+        if not rows or str(tv.cget("selectmode")) != "extended":
+            return None
+        cur = tv.focus()
+        i = rows.index(cur) if cur in rows else 0
+        page = max(1, int(tv.cget("height")), tv.winfo_height() // 28)
+        j = {"Up": i - 1, "Down": i + 1, "Home": 0, "End": len(rows) - 1, "Prior": i - page, "Next": i + page}[key]
+        self.extend(tv, rows[max(0, min(len(rows) - 1, j))])
+        return "break"
+
+    def ctrl_key(self, e):
+        """Ctrl+A همه؛ Ctrl+C سطرهای انتخاب‌شده (با کیبورد فارسی هم: روی ویندوز keycode)."""
+        tv = e.widget
+        key = {65: "a", 67: "c"}.get(e.keycode) if IS_WIN else (e.keysym or "").lower()
+        if key == "a" and str(tv.cget("selectmode")) == "extended":
+            tv.selection_set(visible_rows(tv))
+            return "break"
+        if key == "c" and tv.selection():
+            tv.clipboard_clear()
+            tv.clipboard_append("\n".join("\t".join(str(v) for v in tv.item(r, "values")) for r in tv.selection()))
+            return "break"
+        return None
 
     def press(self, e):
         self.stop()
@@ -41,6 +129,8 @@ class DragSelect:
             if tv.identify_region(e.x, e.y) in ("heading", "separator"):
                 return
             row = tv.identify_row(e.y)
+            if row:
+                self.anchors[str(tv)] = row
             if row and getattr(tv, "_row_drag", False):
                 return
             bb = tv.bbox(row) if row else None
@@ -97,7 +187,7 @@ class DragSelect:
             return
         try:
             tv = d["tv"]
-            rows = list(tv.get_children())
+            rows = visible_rows(tv)
             top, h, y = self.head_height(tv), tv.winfo_height(), d["py"]
             row = tv.identify_row(min(max(y, top + 1), h - 2))
             cur = rows.index(row) if row in rows else len(rows)

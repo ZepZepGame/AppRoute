@@ -1,6 +1,7 @@
     # ---------- table ----------
     def refresh_tree(self, select=None):
-        sel = select or (self.tree.selection()[0] if self.tree.selection() else None)
+        sel = [select] if select else list(self.tree.selection())     # انتخاب چندتایی بماند
+        cur = select or self.tree.focus()
         self.tree.delete(*self.tree.get_children())
         for it in self.items:                                 # ردیف‌های مخفی (فیلتر/گروه) هم پاک شوند
             if self.tree.exists(it["id"]):
@@ -13,9 +14,12 @@
         if picked and self.settings.get("group_apps"):        # آیتم تازه/انتخاب‌شده داخل گروه بسته نماند
             self.__dict__.setdefault("_groups_open", set()).add(self.group_key(picked))
         self.apply_tag_filter()
-        if sel and self.tree.exists(sel):
+        sel = [i for i in sel if self.tree.exists(i)]
+        if sel:
+            cur = cur if cur in sel else sel[0]
             self.tree.selection_set(sel)
-            self.tree.see(sel)
+            self.tree.focus(cur)
+            self.tree.see(cur)
         self.update_rows()
         self.empty_hint_update()                              # Y9
 
@@ -465,6 +469,7 @@
             if self.o_beep.get():
                 self.beep()
         self.tunnel_tick()
+        self.sel_actions_sync()                 # باز/بسته شدن برنامه‌ی انتخابی: کلیدهای اجرا و بستن
         self.view_refresh()
         self._counts = counts
         self.refresh_title()
@@ -635,7 +640,7 @@
         self.busy_sync()                                # ساعت شنی همین حالا، پیش از کارِ قفل‌کننده
 
     def cell_click(self, e, iid):
-        if self.tree.identify_row(e.y) != iid:
+        if e.state & 0x5 or self.tree.identify_row(e.y) != iid:   # Shift/Ctrl فقط انتخاب است
             return
         it = self.get(iid)
         if not it:
@@ -1021,10 +1026,10 @@
             self.add_from_clipboard()
             return "break"
         if k == "c":
-            it = self.selected()
-            if it:
+            items = self.selected_items()
+            if items:
                 self.clipboard_clear()
-                self.clipboard_append("\t".join([it["name"], it["target"], it["start_in"]]))
+                self.clipboard_append("\n".join("\t".join([i["name"], i["target"], i["start_in"]]) for i in items))
             return "break"
         return None
 

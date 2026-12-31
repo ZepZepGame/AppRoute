@@ -158,8 +158,7 @@
         """فقط بررسی وجود فایل (سریع؛ هسته اجرا نمی‌شود)."""
         return {"singbox": os.path.isfile(os.path.join(CORE_DIR, CORE_EXE)),
                 "xray": os.path.isfile(xray_exe_path()),
-                "psiphon": bool(psiphon_available()),
-                "openvpn": bool(self.ovpn_exe())}
+                "psiphon": bool(psiphon_available())}
 
     def core_version_text(self, key):
         try:
@@ -200,8 +199,7 @@
         m = tk.Menu(box, tearoff=0)
         for key, label, cmd in (("singbox", "sing-box", lambda: self.core_dialog(auto_download=True)),
                                 ("xray", "Xray", self.core_dialog),
-                                ("psiphon", "Psiphon", self.psiphon_get_core),
-                                ("openvpn", "OpenVPN", self.ovpn_setup)):
+                                ("psiphon", "Psiphon", self.psiphon_get_core)):
             if not have[key]:
                 m.add_command(label=label, command=cmd)
         if m.index("end") is None:

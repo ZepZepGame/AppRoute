@@ -36,6 +36,7 @@ class CoreManager:
         self._reader = None
         self.xray = None            # فاز XR: XrayManager همراه (فقط برای هسته‌ی sing-box)
         self.psiphon = None         # PsiphonManager همراه
+        self.opera = None           # OperaManager همراه
         self._xray_busy = False
         self._xray_next = 0.0
 
@@ -474,12 +475,21 @@ class CoreManager:
             raise CoreError(f"Xray: {e}")
 
     def _stop_xray(self):
+        if self.opera is not None:
+            self.opera.stop()
         if self.psiphon is not None:                    # هر جا Xray بسته می‌شود Psiphon هم بسته می‌شود
             self.psiphon.stop()
         if self.xray is not None:
             self.xray.stop()
 
     def _start_psiphon(self, cfg_path):
+        oside = opera_sidecar(cfg_path)                 # OH6
+        if self.opera is not None:
+            self.opera.stop()
+        if os.path.isfile(oside):
+            if self.opera is None:
+                self.opera = OperaManager(log=self.log, jobtr=self.jobtr)
+            self.opera.start(oside)
         side = psiphon_sidecar(cfg_path)
         if not os.path.isfile(side):
             return

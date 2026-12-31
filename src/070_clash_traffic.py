@@ -200,6 +200,7 @@ class TrafficCounter:
         self.names = {}         # app -> نام نمایشی (برای ذخیره)
         self.session = {}       # app -> آمار این نشست (برای UI)
         self.dest = {}          # (app, IP یا دامنه‌ی مقصد) -> [up, down] ترافیک مستقیم (پرچم مقصد روی نقشه؛ فقط حافظه)
+        self.sites = {}         # TB7: app -> {دامنه یا IP: [بایت، آخرین زمان]}؛ همه‌ی خروجی‌ها، فقط حافظه
         self._t = None
 
     @staticmethod
@@ -257,6 +258,14 @@ class TrafficCounter:
                         bo[0] += du
                         bo[1] += dd
                         host = meta.get("destinationIP") or meta.get("host")
+                        site = str(meta.get("host") or meta.get("destinationIP") or "")
+                        if site:
+                            ss = self.sites.setdefault(app, {})
+                            if site not in ss and len(ss) >= 200:          # سقف حافظه: کم‌مصرف‌ترین حذف
+                                del ss[min(ss, key=lambda k: ss[k][0])]
+                            v = ss.setdefault(site, [0, 0.0])
+                            v[0] += du + dd
+                            v[1] = now
                         if out == "direct" and host:
                             if len(self.dest) > 4000:
                                 self.dest.clear()
@@ -289,6 +298,12 @@ class TrafficCounter:
                 p[1] += d
             for k, v in names.items():
                 self.names.setdefault(k, v)
+
+    def sites_snapshot(self, limit=50):
+        """app -> [(مقصد، بایت، آخرین زمان)] پرمصرف‌ترین اول."""
+        with self.lock:
+            return {a: sorted(((h, v[0], v[1]) for h, v in ss.items()), key=lambda r: -r[1])[:limit]
+                    for a, ss in self.sites.items()}
 
     def dest_snapshot(self):
         with self.lock:

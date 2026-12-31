@@ -12,10 +12,21 @@
         ent.bind("<Return>", lambda e: self.mini_chat_send())
         ent.bind("<Escape>", lambda e: self.mini_chat_focus(False))
         ent.bind("<FocusOut>", lambda e: self.mini_chat_focus(False), add="+")
+        nav = tk.Frame(parent, bg=th["bg"])          # ▲▼: جابه‌جایی بین خط‌های جواب (قبل از lab تا جایش حفظ شود)
+        nav.pack(side="right", padx=(0, 4))
+        self._mchat_nav = []
+        for mark, step in (("\u25b2", -1), ("\u25bc", 1)):
+            btn = tk.Label(nav, text=mark, bg=th["bg"], fg=th["fg"], cursor="hand2", padx=5, pady=0, bd=0,
+                           font=(ui_font_family(), 7))
+            btn.pack(side="top")
+            btn.bind("<Button-1>", lambda e, s=step: self.mini_chat_line(s))
+            btn.bind("<MouseWheel>", self.mini_chat_wheel)
+            self._mchat_nav.append(btn)
         lab = tk.Label(parent, bg=th["bg"], fg=th["fg"], anchor="w", cursor="hand2", width=1,
                        font=(ui_font_family(), 10))
         lab.pack(side="left", fill="both", expand=True, padx=4)
         lab.bind("<Button-1>", lambda e: self.mini_chat_copy())
+        lab.bind("<MouseWheel>", self.mini_chat_wheel)
         self._mchat_lbl = lab
         self.mini_chat_sync()
         st["shown"] = len(st["answer"])             # ساخت دوباره‌ی نوار: بدون نمایش تدریجی از اول
@@ -68,6 +79,7 @@
         st["busy"], st["answer"] = self.tc_busy, answer
         if restart or st["shown"] > len(answer):
             st["shown"] = 0
+            st["line"] = 0                            # جواب تازه از خط اول
         self.mini_chat_show()
         self.mini_chat_pump()
 
@@ -86,21 +98,66 @@
             self.mini_chat_show()
             self.mini_chat_pump()
 
+    @staticmethod
+    def mini_chat_wrap(text, measure, width):
+        """جواب -> خط‌های به عرض width؛ نشانه‌های markdown و خط خالی حذف می‌شود (تابع خالص)."""
+        out = []
+        for line in str(text).split("\n"):
+            s = line.strip().replace("**", "").replace("`", "") if not line.lstrip().startswith("```") else ""
+            if s.startswith("#"):
+                s = s.lstrip("#").strip()
+            cur = ""
+            for word in s.split():
+                trial = cur + " " + word if cur else word
+                if measure(trial) <= width:
+                    cur = trial
+                    continue
+                if cur:
+                    out.append(cur)
+                while len(word) > 1 and measure(word) > width:      # نشانی بلند: شکستن وسط کلمه
+                    cut = len(word) - 1
+                    while cut > 1 and measure(word[:cut]) > width:
+                        cut -= 1
+                    out.append(word[:cut])
+                    word = word[cut:]
+                cur = word
+            if cur:
+                out.append(cur)
+        return out
+
     def mini_chat_show(self):
         st, lab = self._mchat, getattr(self, "_mchat_lbl", None)
         try:
             if lab is None or not lab.winfo_exists():
                 return
-            text = " ".join(st["answer"][:st["shown"]].split())
-            fit = max(20, lab.winfo_width() // 8)
-            if len(text) > fit:
-                text = "\u2026" + text[-fit:]
+            text = st["answer"][:st["shown"]]
+            width = max(120, lab.winfo_width() - 8)
+            key = (text, width)
+            if st.get("wrap_key") != key:
+                import tkinter.font as tkfont
+                st["wrap_key"] = key
+                st["lines"] = self.mini_chat_wrap(text, tkfont.Font(lab, font=lab.cget("font")).measure, width)
+            lines = st["lines"]
+            at = st["line"] = max(0, min(st.get("line", 0), len(lines) - 1))
+            text = lines[at] if lines else ""
             rtl = has_rtl(text)
             if rtl:
                 text = RTL_RLE + text + RTL_PDF
             lab.configure(text=text or ("\u2026" if st["busy"] else ""), anchor="e" if rtl else "w")
+            dim = self.mini.theme["dim"]
+            for btn, on in zip(self._mchat_nav, (at > 0, at < len(lines) - 1)):
+                btn.configure(fg=self.mini.theme["fg"] if on else dim)
         except tk.TclError:
             pass
+
+    def mini_chat_line(self, step):
+        st = self._mchat
+        st["line"] = st.get("line", 0) + step         # حدود در mini_chat_show
+        self.mini_chat_show()
+        return "break"
+
+    def mini_chat_wheel(self, e):
+        return self.mini_chat_line(-1 if e.delta > 0 else 1)
 
     def mini_chat_new(self):
         if not self.tc_busy:

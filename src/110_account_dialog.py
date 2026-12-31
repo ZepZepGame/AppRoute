@@ -36,6 +36,8 @@ def validate_account(a):
     if p not in TUNNEL_PROTOCOLS:
         errs.append(fa_text('Invalid protocol.'))
         return errs
+    if p == "opera":                       # OH7: نشانی و رمز از سرویس گرفته می‌شود
+        return errs
     if p == "psiphon":
         if not (a.get("extra") or {}).get("psiphon_secret"):
             errs.append(fa_text("Add Psiphon accounts from Add > Psiphon config file."))
@@ -106,7 +108,7 @@ class AccountDialog(tk.Toplevel):
 
         P = lambda: self.vars["protocol"].get()          # noqa: E731
         self._field("basic", "name", "Name")
-        self._field("basic", "protocol", "Protocol", "combo", tuple(p for p in TUNNEL_PROTOCOLS if p not in ("psiphon", "openvpn")))
+        self._field("basic", "protocol", "Protocol", "combo", tuple(p for p in TUNNEL_PROTOCOLS if p not in ("psiphon", "openvpn", "opera")))
         self._field("basic", "address", "Address")
         self._field("basic", "port", "Port")
         self._field("basic", "uuid", "UUID", show=lambda: P() in ACC_PROTO_UUID)
@@ -345,7 +347,7 @@ TEST_DEFAULTS = {"test_url": "https://www.gstatic.com/generate_204", "test_timeo
                  "speed_upload": False, "speed_up_url": "https://speed.cloudflare.com/__up", "speed_up_mb": 8,
                  "info_url": "https://ipwho.is/", "info_dns": True}
 DNS_CHECK_HOST = "edns.ip-api.com"             # هر بار با یه زیردامنه‌ی تصادفی ۳۲ حرفی تا کش نشه (فقط http)
-UDP_PROTOCOLS = ("hysteria2", "tuic", "wireguard", "psiphon", "openvpn")        # TCP ping برای این‌ها بی‌معنیه (QUIC/UDP)
+UDP_PROTOCOLS = ("hysteria2", "tuic", "wireguard", "psiphon", "openvpn", "opera")        # TCP ping برای این‌ها بی‌معنیه (QUIC/UDP)
 TCP_PING_WORKERS = 32
 
 
@@ -459,6 +461,7 @@ def is_dead(a):
 # ---------- Y16: سلامت اکانت (ناپایدار + نشت IP) ----------
 HEALTH_HIST = 12            # چند Real delay آخر هر اکانت نگه داشته می‌شود (a["health_hist"] = [[ts, ms], ...]؛ ms=0 یعنی شکست)
 HEALTH_MIN_SAMPLES = 4      # کمتر از این تعداد تست = قضاوت درباره‌ی پایداری نمی‌کنیم
+HEALTH_WINDOW_S = 300       # پایداری فقط از تست‌های ۵ دقیقه‌ی گذشته قضاوت می‌شود
 HEALTH_FAIL_PCT = 40        # درصد شکست از این بیشتر یا مساوی = «ناپایدار»
 HEALTH_JITTER_PCT = 150     # (max-min)/median بر حسب درصد از این بیشتر یا مساوی = «ناپایدار»
 HEALTH_SYMBOLS = {"ok": "\u2714", "warn": "\u26a0", "bad": "\u2716", "unknown": "\u25cb"}
@@ -510,11 +513,14 @@ def health_record(a, ms, now=None):
     a["health_hist"] = h[-HEALTH_HIST:]
 
 
-def health_samples(a):
+def health_samples(a, now=None):
+    """نتیجه‌ی تست‌های HEALTH_WINDOW_S ثانیه‌ی گذشته (قدیمی‌ترها در قضاوت نمی‌آیند)."""
+    since = (now or time.time()) - HEALTH_WINDOW_S
     out = []
     for r in a.get("health_hist") or []:
         try:
-            out.append(max(0, int(r[1])))
+            if float(r[0]) >= since:
+                out.append(max(0, int(r[1])))
         except (TypeError, ValueError, IndexError, KeyError):
             continue
     return out

@@ -1,0 +1,59 @@
+# Builds the Psiphon core (GPL-3.0) for Windows amd64 and arm64 from the official source
+# and publishes it, with the matching source and sha256 list, as a pre-release of this repository.
+# The revision must match PSIPHON_REV in src/097_psiphon.py.
+name: psiphon-core
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/psiphon-core.yml"]
+
+permissions:
+  contents: write
+
+env:
+  REV: f58f61c2c1
+  FULL_REV: f58f61c2c117bb1ae93b23c4330d6a9cb1c2b109
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Psiphon-Labs/psiphon-tunnel-core
+          ref: ${{ env.FULL_REV }}
+          path: psiphon
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache: false
+
+      - name: Build
+        working-directory: psiphon
+        env:
+          CGO_ENABLED: "0"
+          GOFLAGS: -mod=vendor
+        run: |
+          mkdir -p ../out
+          P=github.com/Psiphon-Labs/psiphon-tunnel-core/psiphon/common/buildinfo
+          for a in amd64 arm64; do
+            GOOS=windows GOARCH=$a go build -trimpath -ldflags "-s -w -X $P.buildRev=$REV" \
+              -o ../out/psiphon-tunnel-core-$a.exe ./ConsoleClient
+          done
+          git archive --format=tar.gz -o ../out/psiphon-tunnel-core-$REV-source.tar.gz HEAD
+          cd ../out && sha256sum *.exe *.tar.gz > psiphon-sha256.txt
+
+      # pre-release and never "latest": the app updater reads releases/latest/download/update.json
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: psiphon-core-f58f61c2c1
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "Psiphon core $REV (GPL-3.0)" \
+              --notes "psiphon-tunnel-core built from https://github.com/Psiphon-Labs/psiphon-tunnel-core/tree/$FULL_REV . The matching source is attached."
+          gh release upload "$TAG" out/* --repo "$GITHUB_REPOSITORY" --clobber

@@ -44,6 +44,8 @@ def msgbox_dialog(root, kind, title, message, parent=None, default=None, icon=No
     shown = bool(parent.winfo_viewable())
     if shown:
         dlg.transient(parent.winfo_toplevel())
+    else:
+        DIALOGS.append(dlg)            # MB2: تا پیام باز است نوار Mini جمع نشود
     body = tk.Frame(dlg, bg=pal["bg"], padx=18, pady=16)
     body.pack(fill="both", expand=True)
     mark, color = {"info": ("\u2139", pal.get("accent", "#4da3ff")), "question": ("?", pal.get("accent", "#4da3ff")),
@@ -150,10 +152,110 @@ def msgbox_install():
                                              options.get("default"), options.get("icon"))
                     except tk.TclError:
                         pass                     # مثلا parent در حال بسته شدن: مسیج‌باکس معمولی
-                return orig(title, message, **options)
+                return show_owned(root if main else None, orig, (title, message), options)
             return show
         setattr(messagebox, kind, make(kind, getattr(messagebox, kind)))
 
 
+# ---------- MB9: دیالوگ‌های خود ویندوز (انتخاب فایل / پیام) وقتی پنجره‌ی اصلی پنهان است ----------
+def show_owned(root, orig, args, options):
+    """اگر والد دیالوگ پنهان است، یک والد موقت نامرئی و topmost می‌سازد تا دیالوگ جلوی نوار Mini باز شود."""
+    owner = None
+    if root is not None:
+        try:
+            parent = options.get("parent") or root
+            if parent.winfo_toplevel().state() in ("withdrawn", "iconic"):
+                owner = tk.Toplevel(root)
+                owner.overrideredirect(True)
+                owner.geometry(f"1x1+{owner.winfo_screenwidth() // 3}+{owner.winfo_screenheight() // 4}")
+                owner.attributes("-alpha", 0.0)
+                owner.attributes("-topmost", True)
+                owner.lift()
+                owner.focus_force()
+                DIALOGS.append(owner)                    # نوار Mini تا این دیالوگ باز است جمع نشود
+                options = dict(options, parent=owner)
+        except (tk.TclError, AttributeError):
+            pass
+    try:
+        return orig(*args, **options)
+    finally:
+        if owner is not None:
+            try:
+                owner.destroy()
+            except tk.TclError:
+                pass
+
+
+def filedialog_install():
+    if getattr(filedialog, "_sm_owned", False):
+        return
+    filedialog._sm_owned = True
+    for name in ("askopenfilename", "askopenfilenames", "asksaveasfilename", "askdirectory"):
+        def make(orig):
+            def show(**options):
+                main = threading.current_thread() is threading.main_thread()
+                return show_owned(getattr(tk, "_default_root", None) if main else None, orig, (), options)
+            return show
+        setattr(filedialog, name, make(getattr(filedialog, name)))
+
+
 msgbox_install()
+filedialog_install()
+
+
+# ---------- MB1/MB2: دیالوگ‌ها وقتی پنجره‌ی اصلی پنهان است (Mini / سینی) ----------
+# پنجره‌ای که transient یک پنجره‌ی withdraw شده باشد دیده نمی‌شود؛ پس در آن حالت مستقل و جلو باز می‌شود.
+DIALOGS = []
+WM_TRANSIENT = tk.Wm.wm_transient
+
+
+def dialog_front(dlg):
+    """دیالوگ مستقل: بالای نوار topmost و دارای فوکوس (فوکوسِ داخل خود دیالوگ دست‌نخورده می‌ماند)."""
+    try:
+        if not dlg.winfo_exists():
+            return
+        dlg.attributes("-topmost", True)
+        dlg.lift()
+        cur = dlg.focus_get()
+        if cur is None or cur.winfo_toplevel() is not dlg:
+            dlg.focus_force()
+    except (tk.TclError, KeyError):
+        pass
+
+
+def dialog_transient(self, master=None):
+    if master is None:
+        return WM_TRANSIENT(self)
+    DIALOGS[:] = [w for w in DIALOGS if w.winfo_exists()]
+    DIALOGS.append(self)
+    try:
+        hidden = master.winfo_toplevel().state() in ("withdrawn", "iconic")
+    except (tk.TclError, AttributeError):
+        hidden = False
+    if not hidden:
+        return WM_TRANSIENT(self, master)
+    self.after(10, dialog_front, self)
+    return ""
+
+
+def dialog_open():
+    """دیالوگی باز و دیده می‌شود؟ (Auto-hide نوار Mini تا آن وقت بسته نمی‌شود)."""
+    DIALOGS[:] = [w for w in DIALOGS if w.winfo_exists()]
+    return any(w.winfo_viewable() for w in DIALOGS)
+
+
+def dialogs_detach(root):
+    """پیش از پنهان شدن پنجره‌ی اصلی: دیالوگ‌های بازِ وابسته به آن مستقل شوند تا با آن پنهان نشوند."""
+    DIALOGS[:] = [w for w in DIALOGS if w.winfo_exists()]
+    for w in DIALOGS:
+        try:
+            if str(WM_TRANSIENT(w)) == str(root):
+                WM_TRANSIENT(w, "")
+                dialog_front(w)
+        except tk.TclError:
+            pass
+
+
+tk.Wm.wm_transient = tk.Wm.transient = dialog_transient
+
 FA_UI.setdefault("Start with Windows", "اجرا با ویندوز")

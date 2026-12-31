@@ -161,7 +161,7 @@
 
     def lang_heads(self, tv, fa):
         try:
-            cols = list(tv["columns"])
+            cols = ["#0"] + list(tv["columns"])           # AG2: سرستون درخت (Name) هم ترجمه شود
         except tk.TclError:
             return
         for c in cols:

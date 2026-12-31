@@ -78,6 +78,17 @@
         if getattr(self, "_diag_busy", False):
             return
         core = self.core
+        FA_UI.setdefault("This program is not running through the tunnel now; the leak check was skipped.",
+                         "این برنامه الان از تونل اجرا نشده؛ بررسی نشتی انجام نشد.")
+        sel, snap, extra = self.selected(), None, []       # SZ8: برنامه‌ی انتخاب‌شده هم بررسی می‌شود
+        if sel:
+            extra = ["", "---- Program ----"] + self.diagnose_lines(sel)
+            if sel["id"] not in self.tunnel_live:
+                extra += ["", fa_text("This program is not running through the tunnel now; the leak check was skipped.")]
+            elif self.inst_on(sel):
+                extra += ["", fa_text("This profile is connected to its own account through the dedicated proxy 127.0.0.1:{0}.\nTo test: open an IP site (e.g. my-ip) in this profile; it should show that account's country.").format(self.inst_port(sel))]
+            else:
+                snap = self.tunnel_verify_snapshot(sel)
         apps = []
         for it in self.items:
             if self.tunnel_ref(it):
@@ -159,7 +170,14 @@
             except (CoreError, KeyError, TypeError, AttributeError):
                 now = ""
             env["tag"] = now if now and now != "direct" else ""
-            return tunnel_diag_run(env)
+            res = tunnel_diag_run(env)
+            verify = None
+            if snap:
+                try:
+                    verify = self.tunnel_verify_run(snap)
+                except (CoreError, OSError) as e:
+                    verify = ([f"Verify tunnel: {e}"], [])
+            return res, verify
 
         def done(ok, res):
             self._diag_busy = False
@@ -169,6 +187,7 @@
                 self.log(f"diagnose tunnel error: {mask_secret(str(res))[:200]}")
                 messagebox.showerror("Diagnose tunnel", mask_secret(str(res)), parent=self)
                 return
+            res, verify = res
             lines, failed = tunnel_diag_report(res)
             verdict = tunnel_diag_verdict(res)
             text = (f"Diagnose tunnel  -  AppRoute {APP_VERSION}  -  {time.strftime('%Y-%m-%d %H:%M:%S')}\n"
@@ -184,7 +203,15 @@
                 path = DIAG_FILE
             except OSError as e:
                 self.log(f"diag file not written: {e}")
-            self.diag_window("Diagnose tunnel", text, path, summary=self.diag_summary(res, failed, verdict))      # Y6
+            summary = self.diag_summary(res, failed, verdict)                                              # Y6
+            more = list(extra)
+            if verify:
+                more += ["", "---- Verify tunnel ----"] + verify[0]
+                if verify[1] and summary[0]:          # تونل سالم ولی برنامه نشتی دارد
+                    summary = self.verify_summary(snap, verify[1])
+            if more:
+                text += mask_secret("\n".join(more)) + "\n"
+            self.diag_window("Diagnose tunnel", text, path, summary=summary)
         self.run_bg(work, done)
 
     # ---------- Verify tunnel (6.8) ----------
@@ -624,11 +651,8 @@
         self.update_rows()
         return True
 
-    def diagnose(self):
-        it = self.selected()
-        if not it:
-            self.flash(fa_text('First select a row'))
-            return
+    def diagnose_lines(self, it):
+        """SZ8: جزئیات برنامه‌ی انتخاب‌شده برای پنجره‌ی عیب‌یابی (در لاگ و فایل نوشته نمی‌شود: مسیر/آرگومان دارد)."""
         self.rescan()
         sp = match_specs(it)
         iid = it["id"]
@@ -663,13 +687,7 @@
                 cl = self.scanner.cmdline(pid) if self.scanner else None
                 mark = "  <== assigned" if pid in self.pids.get(iid, []) else ""
                 lines.append(f"PID {pid} (parent {pp}){mark}\n    args: {(cmd_args(cl) if cl else None)!r}")
-        if iid in self.tunnel_live:
-            try:
-                vl, _lk = self.tunnel_verify_now(it)
-                lines += ["", "---- Verify tunnel ----"] + vl
-            except (CoreError, OSError) as e:
-                lines += ["", f"Verify tunnel: {e}"]
-        messagebox.showinfo("Diagnose", "\n".join(lines))
+        return lines
 
     def reset_cooldown(self):
         items = self.selected_items()

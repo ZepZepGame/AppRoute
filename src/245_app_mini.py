@@ -12,10 +12,15 @@
             return False
 
     def mini_startup(self):
-        """آرگومان --mini، یا --minimized وقتی آخرین حالت Mini بوده."""
+        """گزینه‌ی start_in_mini، آرگومان --mini، یا --minimized وقتی آخرین حالت Mini بوده."""
         cfg = self.mini_conf()
-        if "--mini" in sys.argv or (cfg["enabled"] and "--minimized" in sys.argv):
-            self.mini_enter()
+        direct = bool(self.settings.get("start_in_mini"))
+        if not (direct or "--mini" in sys.argv or (cfg["enabled"] and "--minimized" in sys.argv)):
+            return
+        if getattr(self, "locked", False):       # قفل است: Mini فقط بعد از باز شدن قفل
+            self.after(500, self.mini_startup)
+            return
+        self.mini_enter()
 
     def mini_toggle(self):
         if self.mini_active():
@@ -24,11 +29,47 @@
             self.mini_enter()
 
     def mini_guard(self):
-        """M6.1: قبل از باز شدن دیالوگی که پنجره‌ی کامل لازم دارد (Edit/Tags/Bulk edit/Advanced/
-        Auto run/Delete/Undo/Redo)، از Mini برگرد تا دیالوگ پشت پنجره‌ی مخفی گم نشود."""
-        if self.mini_active():
-            self.mini_exit(force_full=True)
-            self.select_tab("programs")
+        """MB5-MB7: دیالوگ‌ها در Mini خودشان دیده می‌شوند (هوک transient در 157b)، پس دیگر به پنجره‌ی کامل برنمی‌گردیم.
+        فراخوانی‌های قبلی مانده‌اند و عمدا کاری نمی‌کنند."""
+
+    # ---------- MB10/MB11: کارهای پنجره‌ی کامل از منوی Mini ----------
+    for _k, _v in (("Add", "افزودن"), ("Add program...", "افزودن برنامه..."), ("Add account...", "افزودن اکانت..."),
+                   ("Paste accounts...", "چسباندن اکانت‌ها..."), ("Add subscription...", "افزودن اشتراک..."),
+                   ("Settings...", "تنظیمات..."), ("Routing & DNS...", "مسیردهی و نام دامنه..."),
+                   ("Traffic limits...", "محدودیت مصرف..."), ("Diagnose tunnel", "عیب‌یابی تونل"),
+                   ("Full pages", "صفحه‌های کامل"), ("Accounts", "اکانت‌ها"), ("Subscriptions", "اشتراک‌ها"),
+                   ("Connections/Log", "اتصال‌ها و گزارش"), ("Map", "نقشه"), ("Chain", "زنجیره"),
+                   ("Traffic", "ترافیک"), ("Edit account...", "ویرایش اکانت...")):
+        FA_UI.setdefault(_k, _v)
+
+    def mini_add_full_menus(self, m):
+        add = tk.Menu(m, tearoff=0)
+        add.add_command(label="Add program...", command=self.add_panel)
+        add.add_command(label="Add account...", command=self.acc_add_manual)
+        add.add_command(label="Paste accounts...", command=self.acc_paste_dialog)
+        add.add_command(label="Add subscription...", command=self.acc_add_sub)
+        m.add_cascade(label="Add", menu=add)
+        m.add_command(label="Settings...", command=self.settings_dialog)
+        FA_UI.setdefault("Connect at any cost...", "اتصال به هر قیمتی...")
+        m.add_command(label="Connect at any cost...", command=self.force_window)     # FC9
+        if not self.ui_advanced():
+            return
+        m.add_command(label="Routing & DNS...", command=self.routing_dialog)
+        m.add_command(label="Traffic limits...", command=self.limits_dialog)
+        m.add_command(label="Diagnose tunnel", command=self.tunnel_diagnose)
+        pages = tk.Menu(m, tearoff=0)
+        for n, label in ((0, "Accounts"), (2, "Connections/Log"), (3, "Map"), (4, "Chain")):     # SZ11: 1 پنهان است
+            pages.add_command(label=label, command=lambda i=n: self.mini_page("tunnel", i))
+        pages.add_command(label="Traffic", command=lambda: self.mini_page("traffic"))
+        m.add_cascade(label="Full pages", menu=pages)
+
+    def mini_page(self, tab, sub=None):
+        """صفحه‌ای که فقط تب پنجره‌ی کامل است: موقت باز می‌شود و با بستن پنجره به Mini برمی‌گردیم."""
+        self.mini_exit(force_full=True, remember=False)
+        self._mini_back = True
+        self.select_tab(tab)
+        if sub is not None:
+            self.tun_nb.select(sub)
 
     def mini_reserve_on(self, cfg):
         """AppBar فقط با عرض کامل و بدون Auto-hide معنی دارد."""
@@ -60,6 +101,8 @@
             messagebox.showerror("Mini mode", fa_text('Could not build the Mini bar; the full window is back (details in the log).'),
                                  parent=self)
             return
+        dialogs_detach(self)               # MB1: دیالوگ‌های باز با پنجره‌ی اصلی پنهان نشوند
+        self._mini_back = False
         self.withdraw()                    # پنجره‌ی اصلی فقط بعد از دیده شدن Mini پنهان می‌شود
         self.mini_tray_sync()
         tray = getattr(self, "tray", None)
@@ -221,7 +264,7 @@
         right = tk.Frame(bar.body, bg=th["bg"])
         right.pack(side="bottom" if vertical else "right", fill=fill)
         self.mini_tab_btns = {}                              # M6: کلیدهای تعویض تب، گوشه‌ی کنار ساعت
-        for tab, short in self.MINI_TAB_NAMES:      # W5: نام تب‌ها با زبان عوض می‌شود (نوار بعد از تعویض زبان دوباره ساخته می‌شود)
+        for tab, short in self.mini_tab_names():    # MS1 ؛ W5: نام تب‌ها با زبان عوض می‌شود (نوار بعد از تعویض زبان دوباره ساخته می‌شود)
             label = MINI_TAB_FA.get(short, short) if get_lang() == "fa" else short
             self.mini_tab_btns[tab] = button(right, label, lambda e, t=tab: self.mini_set_tab(t))
         self.mini_lang_btn = button(right, "FA" if get_lang() == "en" else "EN", self.mini_lang_toggle)      # V13: کلید تعویض زبان (نشان می‌دهد به کدام زبان می‌رود)
@@ -265,6 +308,7 @@
         m.add_separator()
         m.add_command(label="Restore internet", command=self.lockdown_turn_off)
         m.add_separator()
+        self.mini_add_full_menus(m)                                 # MB10
         pm = tk.Menu(m, tearoff=0)                                  # Y11: Presets
         self.preset_menu_fill(pm)
         m.add_cascade(label="Presets", menu=pm)
@@ -313,6 +357,8 @@
         m.add_checkbutton(label="Lock (always visible)", variable=self._mini_lock, command=self.mini_lock_changed)
         m.add_cascade(label="Mini settings", menu=self.mini_options_menu(m))
         self.mini_add_lang_menu(m)
+        m.add_separator()
+        self.mini_add_full_menus(m)                      # MB10
         m.add_separator()
         m.add_command(label="Expand (full window)", command=self.mini_close_request)
         m.add_command(label="Restore internet", command=self.lockdown_turn_off)
@@ -612,7 +658,7 @@
             return
         if not bar.full_rect:
             return
-        if getattr(self, "_mini_menu_open", False):
+        if getattr(self, "_mini_menu_open", False) or dialog_open():       # MB2
             self._mini_out = 0.0
             return
         x, y, w, h = bar.full_rect

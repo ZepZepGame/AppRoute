@@ -36,15 +36,16 @@
             return "unknown", None
         if all(os.path.isfile(x) for x in lines):
             return "files", [os.path.normpath(x) for x in lines]
-        if len(lines) == 1 and lines[0].lower().startswith(("http://", "https://")):
-            u = urllib.parse.urlsplit(lines[0])
-            if "@" not in u.netloc and (u.path.strip("/") or u.query):
-                return "sub", lines[0]
+        urls, rest = split_sub_links(text)
+        if urls and not rest.strip():
+            return "sub", urls
         try:
-            accts, _errs = parse_text_blob(text)
+            accts, _errs = parse_text_blob(rest)
         except Exception:
             accts = []
-        return ("accounts", text) if accts else ("unknown", None)
+        if accts:
+            return "accounts", text                 # اگر اشتراک هم دارد، tunnel_import_text جدایش می‌کند
+        return ("sub", urls) if urls else ("unknown", None)
 
     @staticmethod
     def start_menu_apps(roots):
@@ -106,7 +107,11 @@
         elif kind == "accounts":
             self.acc_imported(lambda: self.tunnel_import_text(val))
             self.flash("Tunnel account added. Press Connect to connect.", 8)
+        elif kind == "sub" and len(val) > 1:
+            self.flash("Getting the subscription...", 8)
+            self.sub_bulk_add(val)
         elif kind == "sub":
+            val = val[0]
             sub = next((s for s in self.tstore.data["subs"] if s["url"] == val), None)
             if not sub:
                 sub = self.tstore.add_sub(urllib.parse.urlsplit(val).hostname or "Subscription", val)

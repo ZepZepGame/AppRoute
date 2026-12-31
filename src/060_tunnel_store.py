@@ -12,6 +12,13 @@ def find_chain(data, ref):
     return next((c for c in data.get("chains") or [] if isinstance(c, dict) and c.get("id") and chain_ref(c) == ref), None)
 
 
+def ovpn_tcp_only(a):
+    """VG6c: همه‌ی سرورهای این اکانت OpenVPN روی TCP هستند؟ (شرط حلقه‌ی دوم به بعد)."""
+    conf = (a.get("extra") or {}).get("ovpn") or {}
+    remotes = conf.get("remotes") or [[None, None, conf.get("proto", "udp")]]
+    return all(str(r[2]).startswith("tcp") for r in remotes)
+
+
 def chain_check(hops, accounts):
     """hops = لیست id به ترتیب؛ accounts = {id: اکانت}. -> (خطا یا "", [کد هشدار: "slow" | "udp"])"""
     if not (CHAIN_MIN <= len(hops) <= CHAIN_MAX):
@@ -24,8 +31,8 @@ def chain_check(hops, accounts):
         return "An account of this chain no longer exists", []
     if any(accounts[h].get("protocol") == "psiphon" for h in hops[1:]):
         return "Psiphon can only be the first hop", []
-    if any(accounts[h].get("protocol") == "openvpn" for h in hops):
-        return "OpenVPN accounts cannot be used in a chain", []
+    if any(accounts[h].get("protocol") == "openvpn" and not ovpn_tcp_only(accounts[h]) for h in hops[1:]):
+        return "An OpenVPN account after the first hop needs a TCP server", []
     warns = ["slow"] if len(hops) >= 3 else []
     if any(accounts[h].get("protocol") in CHAIN_UDP_PROTOCOLS for h in hops[1:]):
         warns.append("udp")
@@ -74,6 +81,7 @@ class TunnelStore:
         d["accounts"] = accts
         d["subs"] = [TunnelStore._norm_sub(s) for s in d["subs"] if isinstance(s, dict)]
         d["groups"] = [g for g in d["groups"] if isinstance(g, dict)]
+        TunnelStore._hold(d)
         for k in ("guards", "blocked", "limits", "free_exe", "chains"):          # 9N: Guard/Block/Limit؛ X3: free_exe = «آزادِ قطعی» (فایل قدیمی بدون این کلیدها سالم لود می‌شه)
             d[k] = [x for x in d[k] if isinstance(x, dict)]
         return d
@@ -150,6 +158,96 @@ class TunnelStore:
             if self.get_account(aid):
                 self.data["default_account"] = aid
 
+    # --- ذخیره برای بعد: اکانت‌های این اشتراک‌ها در sub["held"] می‌مانند، نه در accounts (نه تست، نه لیست) ---
+    @staticmethod
+    def _hold(data):
+        """اکانت‌های فعالِ اشتراک‌های ذخیره را به held می‌برد. -> تعداد"""
+        subs = {s["id"]: s for s in data["subs"] if s.get("reserve")}
+        moved = [a for a in data["accounts"] if a.get("sub_id") in subs]
+        if not moved:
+            return 0
+        keys = {sid: {account_key(x) for x in s["held"]} for sid, s in subs.items()}
+        for a in moved:
+            sid = a["sub_id"]
+            k = account_key(a)
+            if k not in keys[sid]:
+                keys[sid].add(k)
+                subs[sid]["held"].append(a)
+        gone = {a["id"] for a in moved}
+        data["accounts"] = [a for a in data["accounts"] if a["id"] not in gone]
+        if data["default_account"] in gone:
+            data["default_account"] = ""
+        return len(moved)
+
+    def hold_reserved(self):
+        with self.lock:
+            return self._hold(self.data)
+
+    def set_reserve(self, sid, on):
+        """تیک «ذخیره برای بعد». -> تعداد اکانت‌های منتقل‌شده"""
+        with self.lock:
+            sub = self.get_sub(sid)
+            if not sub or sub["reserve"] == bool(on):
+                return 0
+            sub["reserve"] = bool(on)
+            if on:
+                n = self._hold(self.data)
+            else:
+                have = {account_key(a) for a in self.accounts}
+                n = 0
+                for a in sub["held"]:
+                    k = account_key(a)
+                    if k not in have:
+                        have.add(k)
+                        a["sub_id"] = sid
+                        self.accounts.append(a)
+                        n += 1
+                sub["held"] = []
+            sub["count"] = len(sub["held"]) if on else sum(1 for a in self.accounts if a["sub_id"] == sid)
+            return n
+
+    @staticmethod
+    def _apply_held(sub, accts):
+        """آپدیت اشتراک ذخیره: فقط held عوض می‌شود. -> (added, updated, removed, skipped)"""
+        old = {account_key(a): a for a in sub["held"]}
+        held, seen = [], set()
+        added = updated = 0
+        for a in accts:
+            k = account_key(a)
+            if k in seen:
+                continue
+            seen.add(k)
+            prev = old.get(k)
+            if prev is None:
+                a["sub_id"] = sub["id"]
+                held.append(a)
+                added += 1
+            else:
+                keep = {x: prev[x] for x in ("id", "delay_ms", "ping_ms", "last_test", "speed_down", "speed_up", "exit_ip",
+                                             "country", "isp", "dns_info", "test_kind", "group", "notes", "geo")}
+                keep["core"] = prev.get("core", "auto")
+                prev.update(a)
+                prev.update(keep)
+                prev["sub_id"] = sub["id"]
+                held.append(prev)
+                updated += 1
+        gone = [a for k, a in old.items() if k not in seen]
+        if sub["mode"] != "replace":
+            held += gone
+            gone = []
+        sub["held"] = held
+        return added, updated, len(gone), 0
+
+    @staticmethod
+    def _sub_done(sub, userinfo, count):
+        sub["last_update"] = int(time.time())
+        sub["last_error"] = ""
+        sub["count"] = count
+        if userinfo:
+            sub["used"] = userinfo.get("upload", 0) + userinfo.get("download", 0)
+            sub["total"] = userinfo.get("total", 0)
+            sub["expire"] = userinfo.get("expire", 0)
+
     # --- زنجیره (CH1) ---
     def _chain_check(self, hops):
         return chain_check(hops, {a["id"]: a for a in self.accounts})
@@ -204,6 +302,9 @@ class TunnelStore:
             except (TypeError, ValueError):
                 s[k] = 0
         s["last_error"] = str(s.get("last_error") or "")
+        s["reserve"] = bool(s.get("reserve"))
+        held = s.get("held") if isinstance(s.get("held"), list) else []
+        s["held"] = [normalize_account(a) for a in held if isinstance(a, dict)]
         return s
 
     def add_sub(self, name, url, **kw):
@@ -218,6 +319,8 @@ class TunnelStore:
 
     def remove_sub(self, sid, remove_accounts=False):
         with self.lock:
+            if not remove_accounts:                     # «اکانت‌ها بمانند»: ذخیره‌ها هم وارد لیست می‌شوند
+                self.set_reserve(sid, False)
             self.data["subs"] = [s for s in self.data["subs"] if s["id"] != sid]
             if remove_accounts:
                 self.remove_accounts([a["id"] for a in self.accounts if a["sub_id"] == sid])
@@ -238,6 +341,10 @@ class TunnelStore:
                 sub["last_error"] = error[:300]
                 return 0, 0, 0, 0
             accts = filter_accounts(accts, sub["filter"], sub["exclude"])
+            if sub["reserve"]:
+                res = self._apply_held(sub, accts)
+                self._sub_done(sub, userinfo, len(sub["held"]))
+                return res
             mine = {account_key(a): a for a in self.accounts if a["sub_id"] == sid}
             others = {account_key(a) for a in self.accounts if a["sub_id"] != sid}
             added = updated = skipped = 0
@@ -267,13 +374,7 @@ class TunnelStore:
             if sub["mode"] == "replace":
                 gone = [x["id"] for k, x in mine.items() if k not in seen]
                 removed = self.remove_accounts(gone)
-            sub["last_update"] = int(time.time())
-            sub["last_error"] = ""
-            sub["count"] = sum(1 for a in self.accounts if a["sub_id"] == sid)
-            if userinfo:
-                sub["used"] = userinfo.get("upload", 0) + userinfo.get("download", 0)
-                sub["total"] = userinfo.get("total", 0)
-                sub["expire"] = userinfo.get("expire", 0)
+            self._sub_done(sub, userinfo, sum(1 for a in self.accounts if a["sub_id"] == sid))
             return added, updated, removed, skipped
 
     def subs_due(self, now=None):

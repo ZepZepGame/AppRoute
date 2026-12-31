@@ -3,7 +3,7 @@
     # عنوان انگلیسی + ترجمه‌ی fa + کلمه‌های کلیدی انجام می‌شود؛ کلیک = رفتن به تب + اسکرول + هایلایت چند ثانیه‌ای کادر.
     SETTINGS_INDEX = (
         ("general", "Interface", "simple advanced mode ui ساده پیشرفته رابط حالت"),
-        ("general", "Behavior", "always on top beep cooldown autostart start with windows minimize mini tray notify close "
+        ("general", "Behavior", "always on top beep cooldown autostart start with windows minimize mini start in mini tray notify close "
                                 "همیشه بالا بوق کول‌داون شروع ویندوز مینیمایز سینی نوتیف اعلان بستن"),
         ("general", "Appearance", "theme dark light accent color effects animation font size family "
                                   "تم تیره روشن رنگ انیمیشن فونت اندازه ظاهر"),
@@ -27,7 +27,7 @@
     )
     # کلیدهایی که Reset هر تب برمی‌گرداند. هرگز: اکانت‌ها/اشتراک‌ها، کلید AI، رمز قفل، لیست برنامه‌ها، زبان، حالت Simple/Advanced.
     SETTINGS_RESET = {
-        "general": ("ask_tunnel_add", "ask_cooldown_add", "topmost", "beep", "auto_cooldown", "mini_on_minimize", "close_to_tray", "close_ask", "notify_cooldown", "notify_exit",
+        "general": ("ask_tunnel_add", "ask_cooldown_add", "topmost", "beep", "auto_cooldown", "start_in_mini", "mini_on_minimize", "close_to_tray", "close_ask", "notify_cooldown", "notify_exit",
                     "notify_tunnel", "theme", "accent", "effects", "font_scale", "font_family", "active_delay_min"),
         "tunnel": ("lockdown_exit",),
         "ai": ("hk_show_on", "hk_show"),

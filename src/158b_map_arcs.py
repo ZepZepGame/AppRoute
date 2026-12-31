@@ -139,6 +139,16 @@ def mapfx_country(cc):
     return name
 
 
+def mapfx_tags_under(cv, tag):
+    """tagهای بالاترین آیتم زیر نشانگر که tag را دارد، حتی اگر خط ترافیک رویش باشد؛ نبود = ()."""
+    x, y = cv.winfo_pointerx() - cv.winfo_rootx(), cv.winfo_pointery() - cv.winfo_rooty()
+    for item in reversed(cv.find_overlapping(x, y, x, y)):
+        tags = cv.gettags(item)
+        if tag in tags:
+            return tags
+    return ()
+
+
 class MapArcs:
     KEEP_S, END_S = 8.0, 1.2            # بدون ترافیک تا این‌قدر می‌ماند؛ محو شدن هنگام قطع
 
@@ -366,11 +376,11 @@ class MapArcs:
             cv.tag_bind(tag, "<Enter>", lambda e, key=key: self.enter(key, e))
             cv.tag_bind(tag, "<Leave>", lambda e: self.leave())
             self.paint(link, key, time.monotonic())
-        if cv.find_withtag("dot"):
-            cv.tag_lower("fxline", "dot")
-        self.broken_chains(o)
-        cv.tag_raise("me")                                # پرچم و نشانگر خود کاربر زیر خط‌ها نماند
         self.labels()
+        cv.tag_raise("me")
+        cv.tag_raise("fxline")                            # خط‌های ترافیک روی همه‌ی اجزای نقشه (نقطه، پرچم، نوشته)
+        self.broken_chains(o)
+        cv.tag_raise("tip")                               # کادرهای راهنما و کارت‌ها روی خط‌ها بمانند
         self.card()
         self.server_card()
 
@@ -587,8 +597,8 @@ class MapArcs:
 
     def click(self, _e=None):
         """MP9: کلیک روی سرور = برنامه‌های وصل به آن؛ کلیک جای دیگر = بستن."""
-        tags = self.cv.gettags("current")
-        self.card_cc = tags[1] if len(tags) > 1 and tags[0] == "dot" else None
+        tags = mapfx_tags_under(self.cv, "dot")           # نقطه‌ی زیر خط‌ها هم کلیک‌پذیر است
+        self.card_cc = tags[1] if len(tags) > 1 else None
         self.server_card()
 
     def server_card(self):

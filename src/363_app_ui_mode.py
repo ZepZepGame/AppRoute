@@ -28,6 +28,45 @@
                     nb.hide(fr)
             except tk.TclError as e:
                 self.log(f"ui tabs: {key}: {type(e).__name__}")
+        self.ms_sync()
+
+    def ms_sync(self):
+        """MS2/MS3: فقط در Simple «تونل کل سیستم» و «پروکسی سیستم» در نوار تب Programs (همان متغیرهای تب Tunnel)."""
+        bar, grp = getattr(self, "bar", None), getattr(self, "_ms_grp", None)
+        v_all, v_sp = getattr(self, "v_tunnel_all", None), getattr(self, "v_sysproxy", None)
+        if bar is None or v_all is None or v_sp is None:
+            return
+        if grp is None:
+            if self.ui_advanced():
+                return
+            grp = self._ms_grp = bar.add_group()
+            sw = ttk.Checkbutton(grp, text="System tunnel", variable=v_all, style="Switch.TCheckbutton",
+                                 command=lambda: (self.tunnel_all_toggle(), self.tunnel_all_button_sync()))
+            sw.pack(side="left", padx=2)
+            self.help_attach(sw, "set:tunnel_all")
+            ttk.Label(grp, text="System proxy:").pack(side="left", padx=(8, 2))
+            box = ttk.Combobox(grp, textvariable=v_sp, state="readonly", width=12, values=SYSPROXY_LABELS)
+            box.pack(side="left", padx=2)
+            self.i18n_combo(box, v_sp, SYSPROXY_LABELS)
+            self.help_attach(box, "set:sysproxy")
+            box.bind("<<ComboboxSelected>>", lambda e: self.sysproxy_selected())
+        bar.set_group_visible(grp, not self.ui_advanced())
+
+    def ms_mini_state(self):
+        """MS2/MS3: متن و رنگ دو کلید Simple در نوار Mini."""
+        a, p = getattr(self, "_ms_all_btn", None), getattr(self, "_ms_sp_btn", None)
+        if a is None or p is None:
+            return
+        try:
+            vertical = self.mini.edge in ("left", "right")
+            on = bool(self.settings.get("tunnel_all"))
+            a.configure(text="All" if vertical else "System tunnel " + ("ON" if on else "OFF"),
+                        fg="#3ecf6a" if on else self.mini.theme["fg"])
+            sp = self.sysproxy_mode() != "off"
+            p.configure(text="Prx" if vertical else "System proxy " + ("ON" if sp else "OFF") + " \u25be",
+                        fg="#3ecf6a" if sp else self.mini.theme["fg"])
+        except (tk.TclError, AttributeError):
+            pass
 
     def ui_mode_set(self, mode):
         mode = "simple" if mode == "simple" else "advanced"
@@ -48,6 +87,9 @@
     def ui_apply(self):
         """تعویض زنده‌ی حالت (بدون ری‌استارت): تب‌ها، منوها، منوهای راست‌کلیک، و پنجره‌ی Settings اگر بازه."""
         self.ui_tabs_apply()
+        if self.mini_active():
+            self.mini_build()                                  # MS1: نوار Mini هم زنده عوض شود
+        self.connect_sync()                                   # نمایش کلید اتصال به حالت بستگی دارد
         for fn in (self.fill_add_menu, self.fill_row_menu, self.fill_empty_menu):
             try:
                 fn()
@@ -285,7 +327,6 @@
     def acc_hint_click(self):
         if self.tstore.accounts:
             self.acc_q.set("")
-            self.acc_group.set("All")
             self.acc_refresh()
         else:
             self.acc_paste()

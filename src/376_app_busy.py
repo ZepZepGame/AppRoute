@@ -418,6 +418,8 @@
 
     # ---------- UX6: تب تونل مرتب (نوار تست فقط هنگام تست، ستون خوانا، بنر فارسی) ----------
     DEFAULT_SETTINGS.setdefault("acc_simple", False)
+    DEFAULT_SETTINGS.setdefault("acc_cols2", False)
+    DEFAULT_SETTINGS.setdefault("acc_layout2", False)    # بدون این load کلید را دور می‌ریخت و عرض ستون‌ها هر اجرا برمی‌گشت
     ACC_MIN_WIDTHS = {"name": 120, "loc": 60, "speed": 60, "delay": 70, "health": 100, "apps": 150, "status": 90}
     ACC_NARROW = {"name": 220, "loc": 65, "status": 90, "speed": 75}       # چیدمان تازه (یک بار اعمال می‌شود)
     FA_UI.setdefault("Speed", "سرعت")
@@ -430,10 +432,13 @@
     def _tidy_tab(fn):
         def build_tunnel_tab(self, parent):
             fn(self, parent)
-            if not self.settings.get("acc_simple"):        # یک بار: ستون‌های فنی پنهان (راست‌کلیک روی عنوان = برگرداندن)
-                tech = {"protocol", "ping", "address", "port", "network", "tls", "group", "speed_up", "country", "isp", "dns"}
-                self.settings["acc_hidden"] = sorted(tech.union(self.settings.get("acc_hidden") or []))
-                self.settings["acc_simple"] = True
+            tech = {"protocol", "ping", "address", "port", "network", "tls", "speed_up", "country", "isp", "dns"}
+            if not self.settings.get("acc_cols2"):         # ZH3، یک بار: فقط اگر کاربر ستون‌ها را دستی عوض نکرده باشد
+                old = set(self.settings.get("acc_hidden") or []) - {"group"}
+                if not old or old == tech:
+                    keep = {"star", "name", "loc", "status", "protocol", "speed", "delay"}
+                    self.settings["acc_hidden"] = sorted(c[0] for c in self.ACC_COLS if c[0] not in keep)
+                self.settings["acc_cols2"] = True
                 self.save_soon()
             self.acc_apply_columns()
             for col, width in self.ACC_MIN_WIDTHS.items():
@@ -445,8 +450,6 @@
                 self.settings["acc_layout2"] = True
                 self.acc_store_widths()
                 self.save_soon()
-            self.acc_tree.column("name", stretch=False)
-            self.acc_tree.column("apps", stretch=True)      # جای خالی جدول به برنامه‌ها برسد
             self.ft_lbl.configure(width=28)
             self.acc_tools_sync()
         return build_tunnel_tab

@@ -152,8 +152,7 @@
         ttk.Button(bf, text="Close", command=w.destroy).pack(side="left", padx=3)
         w.update_idletasks()
         try:
-            x = self.winfo_rootx() + max(0, (self.winfo_width() - w.winfo_width()) // 2)
-            y = self.winfo_rooty() + 80
+            x, y = self.dialog_spot(w.winfo_width(), w.winfo_height())      # MB1: پنجره‌ی اصلی پنهان (Mini) = وسط صفحه
             w.geometry(f"+{x}+{y}")
         except tk.TclError:
             pass
@@ -165,15 +164,16 @@
 
     # ---------- Y7: Quick check ----------
     def foreign_core(self, low_tasks, name, ours_running):
-        """آیا sing-box/xray در حال اجرا مال برنامه‌ی دیگری است؟ هسته‌های خودمان زیر پوشه‌ی داده (SM_DIR) هستند."""
+        """آیا پروسس هم‌نامِ در حال اجرا مال برنامه‌ی دیگری است؟ RQ3: هر هسته‌ای (امروز یا بعدا) زیر پوشه‌ی داده یا داخل exe باشد مال خودمان است."""
         if '"' + name + '"' not in low_tasks:
             return False
-        own = os.path.normcase(os.path.abspath(SM_DIR)) + os.sep
+        own = tuple(os.path.normcase(os.path.abspath(d)) + os.sep for d in (SM_DIR, getattr(sys, "_MEIPASS", None)) if d)
         pids = re.findall('"' + re.escape(name) + r'","(\d+)"', low_tasks)
         paths = [p for p in (self.pid_path(int(x)) for x in pids) if p]
         if paths:
             return any(not os.path.normcase(os.path.abspath(p)).startswith(own) for p in paths)
-        return not ours_running                    # مسیر خوانده نشد
+        # مسیر خوانده نشد: با Admin یعنی پروسس تا این لحظه بسته شده (مثلا هسته‌ی تست کوتاه‌عمر خودمان)
+        return not ours_running and not self.admin
 
     @staticmethod
     def pid_path(pid):
@@ -201,11 +201,7 @@
         low_t = (tasks or "").lower()
         names = []
         for p in self.FIX_PROCS:
-            if p in ("sing-box.exe", "xray.exe"):
-                if self.foreign_core(low_t, p, ours_running):
-                    names.append(p[:-4])
-                continue
-            if '"' + p + '"' in low_t:
+            if self.foreign_core(low_t, p, ours_running):
                 names.append(p[:-4])
         if not ours_running:
             for line in (adapters or "").lower().splitlines():

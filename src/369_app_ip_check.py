@@ -26,9 +26,10 @@
     def ip_check_show(self, it, level, text):
         self.log(f"ip check: {it['name']!r} -> {level}")                 # بدون متن نتیجه و بدون IP
         self.flash(f"«{it['name']}»: {text}", 20, level="safety" if level == "bad" else "notice")
-        if level == "bad":                                              # نشت: فقط toast کافی نیست
-            self.mini_guard()
-            messagebox.showwarning("This app's IP", f"«{it['name']}»\n\n{text}", parent=self)
+        # کاربر خودش نتیجه را خواسته: toast کوتاه است و در Mini بریده می‌شود، پس همیشه پنجره
+        self.mini_guard()
+        box = messagebox.showwarning if level in ("bad", "warn") else messagebox.showinfo
+        box("This app's IP", f"«{it['name']}»\n\n{text}", parent=self)
 
     def ip_check(self, it):
         if self._ipchk_busy:

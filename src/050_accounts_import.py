@@ -3,7 +3,7 @@
 # (همه‌ی این بخش بدون UI است و جدا قابل تست است)
 # ===========================================================================
 SUB_UA = "v2rayN/6.60"
-TUNNEL_PROTOCOLS = ("vmess", "vless", "trojan", "shadowsocks", "hysteria2", "tuic", "wireguard", "socks", "http", "psiphon", "openvpn")
+TUNNEL_PROTOCOLS = ("vmess", "vless", "trojan", "shadowsocks", "hysteria2", "tuic", "wireguard", "socks", "http", "psiphon", "openvpn", "opera")
 TUNNEL_NETWORKS = ("tcp", "ws", "grpc", "h2", "httpupgrade", "xhttp", "quic", "kcp")
 
 ACCOUNT_DEFAULTS = {
@@ -358,7 +358,7 @@ def _q(d):
 def account_to_link(a):
     """account -> لینک اشتراک (رفت‌وبرگشت با parse_link)."""
     p, host, port = a["protocol"], _fmt_host(a["address"]), a["port"]
-    if p in ("psiphon", "openvpn"):        # config هرگز به لینک/کیوآر تبدیل نمی‌شود
+    if p in ("psiphon", "openvpn", "opera"):        # config هرگز به لینک/کیوآر تبدیل نمی‌شود
         return ""
     tag = "#" + urllib.parse.quote(a["name"], safe="")
     qu = lambda x: urllib.parse.quote(x, safe="")
@@ -543,6 +543,39 @@ def parse_clash(text):
     return accts, errors
 
 
+# جداکننده‌ی لینک‌های پشت‌سرهم: فاصله/اینتر/ویرگول، فقط وقتی بعدش scheme:// آمده (ویرگول داخل خود لینک دست نمی‌خورد)
+_RE_LINK_SEP = re.compile(r"(?i)[\s,،;]+(?=[a-z][a-z0-9+.\-]*://)")
+
+
+def split_sub_links(text):
+    """-> (آدرس‌های اشتراک بدون تکرار، بقیه‌ی متن). http(s) دارای مسیر و بدون @ = اشتراک؛ وگرنه پروکسی."""
+    text = (text or "").replace("\ufeff", "")
+    if is_wireguard_conf(text) or re.search(r"(?m)^proxies[ \t]*:", text):
+        return [], text
+    urls, rest = [], []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith(("#", "//", ";")):
+            continue
+        for tok in _RE_LINK_SEP.split(line):
+            tok = tok.strip(" \t,،;")
+            if not tok:
+                continue
+            url = tok.split()[0].split("،")[0].strip(",;\"'<>")
+            try:
+                u = urllib.parse.urlsplit(url)
+                is_sub = (u.scheme.lower() in ("http", "https") and "@" not in u.netloc
+                          and bool(u.path.strip("/") or u.query))
+                host = u.hostname or ""
+            except ValueError:
+                is_sub, host = False, ""
+            if not is_sub:
+                rest.append(tok)
+            elif host not in ("t.me", "telegram.me") and url not in urls:      # لینک کانال تلگرام اشتراک نیست
+                urls.append(url)
+    return (urls, "\n".join(rest)) if urls else ([], text)
+
+
 def parse_text_blob(text):
     """متن چندخطی/پیست‌شده (لینک‌ها، یا کل لیست در یک بلاک base64) -> (accounts, errors).
     errors = [(شماره‌خط, پیام)]. هرگز exception نمی‌ده."""
@@ -567,7 +600,8 @@ def parse_text_blob(text):
         if not line or line.startswith(("#", "//", ";")):
             continue
         found = _RE_SCHEME.findall(line)
-        toks = [line] if len(found) <= 1 else re.findall(r"(?i)[a-z][a-z0-9+.\-]*://\S+", line)
+        toks = [line] if len(found) <= 1 else [t[m.start():] for t in _RE_LINK_SEP.split(line) if (m := _RE_SCHEME.search(t))]
+        toks = [t.rstrip(" \t,،;") for t in toks]
         for tok in toks:
             warns = []
             try:

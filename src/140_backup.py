@@ -67,7 +67,8 @@ def backup_strip_secrets(name, data):
                 if k in st:
                     st[k] = ""
     elif name == "tunnel.json":
-        for a in d.get("accounts") or []:
+        held = [a for s in d.get("subs") or [] if isinstance(s, dict) for a in s.get("held") or []]
+        for a in (d.get("accounts") or []) + held:       # ذخیره‌های «برای بعد» هم پاک می‌شوند
             if not isinstance(a, dict):
                 continue
             for k in ("uuid", "password", "username"):
@@ -80,6 +81,7 @@ def backup_strip_secrets(name, data):
         for s in d.get("subs") or []:
             if isinstance(s, dict):
                 s["url"] = ""
+                s.pop("psiphon", None)
         for blk in ("settings", "core"):
             if isinstance(d.get(blk), dict):
                 for k, v in d[blk].items():

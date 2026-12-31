@@ -1,6 +1,17 @@
     # ---------- 2.4: متن Help > Usage و What's new (جای نسخه‌ی قدیمی 330 و 156d را می‌گیرد؛ هر دو زبان همین‌جا) ----------
     CHANGES_TEXT = """What's new
 
+Version 2.5
+• Tor accounts, built in (to get past filtering, not for anonymity; slow, TCP only): Add > Subscription > type Tor. One account per exit country; the first connection can take a minute or two.
+• Opera VPN and Hola VPN (unofficial, TCP only; the provider can see your traffic): Add > Subscription. If one does not connect directly, put it second in a chain, after your own account.
+• Accounts are grouped under their subscription; menus are shorter; test report under the Tunnel tab.
+• Closing the app asks again whether to close running programs.
+• Fixed: some settings were forgotten after a restart.
+• Tor bridges: obfs4 is now supported besides WebTunnel; paste several lines, one bridge per line (Settings > Tunnel & Network).
+• Connect at any cost (Tools menu or Mini): tries your accounts and chains until one passes. Enter a site you know is filtered as the benchmark, or leave it empty to only check that the VPN works.
+• Keyboard layout fix (off by default, Settings > General): Shift+Click in a text box converts the selected text, or only the clicked line if nothing is selected.
+• Keyboard layout fix without the mouse: Ctrl+Alt+K (changeable) rewrites the selected text or the line with the text cursor.
+
 Version 2.4
 • Chain connection: go through 2 to 4 accounts in a row (Tunnel > Chain), with a route map and a hop-by-hop test.
 • Test through chain: right-click accounts to test them behind a healthy account.
@@ -10,14 +21,26 @@ Version 2.4
 • Ready rules and rule management in the Traffic tab; click a country flag on the map.
 • Claude shortcuts: right-click to manage file access, extensions and MCP servers.
 • A progress window when starting a tunneled program, with retry and cancel. Click the speed graph to see the delay.
-• Choose what happens when the app closes: cut their internet (default), close the programs, or nothing.
+• Choose what happens to programs when the app closes.
 • Changing the account of a running program keeps it blocked until the new account is ready.
 • Fixed: full interface freeze, missing row colors, chain status always red, chain account list.
+• The Tools menu is now grouped. Lockdown settings are in Options > Settings (Advanced mode).
 
 Version 2.3
 • sing-box and Xray run at the same time. QR import, map animation, several AI attachments, Clash subscriptions, auto connect.
 """
     FA_UI["CHANGES_TEXT"] = """تغییرات جدید
+
+نسخه‌ی ۲.۵
+• اکانت تور داخل برنامه (برای عبور از فیلتر، نه ناشناسی؛ کند و فقط تی‌سی‌پی): از منوی افزودن، اشتراک و بعد نوع تور. هر کشور خروجی یک اکانت است؛ اتصال اول ممکن است یکی دو دقیقه طول بکشد.
+• وی‌پی‌ان اپرا و وی‌پی‌ان هولا (غیررسمی و فقط تی‌سی‌پی؛ ارائه‌دهنده ترافیک شما را می‌بیند): از منوی افزودن، اشتراک. اگر مستقیم وصل نشد، آن را حلقه‌ی دوم زنجیره و بعد از اکانت خودتان بگذارید.
+• اکانت‌ها زیر اشتراک خودشان دسته‌بندی می‌شوند؛ منوها کوتاه‌تر شدند؛ گزارش تست‌ها پایین تب تونل است.
+• موقع بستن برنامه دوباره پرسیده می‌شود که برنامه‌های باز بسته شوند یا نه.
+• رفع شد: بعضی تنظیم‌ها بعد از اجرای دوباره فراموش می‌شدند.
+• پل‌های تور: علاوه بر تونل وب، نوع مبهم‌ساز هم پشتیبانی می‌شود؛ چند خط بچسبانید، هر پل در یک خط (تنظیمات، بخش تونل و شبکه).
+• اتصال به هر قیمتی (منوی ابزارها یا نوار کوچک): اکانت‌ها و زنجیره‌ها را امتحان می‌کند تا یکی رد شود. یک سایت حتماً فیلتر برای سنجش بنویسید، یا خالی بگذارید تا فقط کار کردن وی‌پی‌ان سنجیده شود.
+• تبدیل چیدمان کیبورد (پیش‌فرض خاموش، تنظیمات، بخش عمومی): شیفت و کلیک در کادر متن، متن انتخاب‌شده را تبدیل می‌کند؛ اگر چیزی انتخاب نشده باشد فقط سطر زیر کلیک را.
+• تبدیل چیدمان کیبورد بدون موس: میانبر کنترل و آلت و حرف کی (قابل تغییر) متن انتخاب‌شده یا سطر مکان‌نما را بازنویسی می‌کند.
 
 نسخه‌ی ۲.۴
 • اتصال زنجیره‌ای: عبور از ۲ تا ۴ اکانت پشت سر هم (تب تونل، بخش زنجیره)، با نقشه‌ی مسیر و تست مرحله‌ای.
@@ -28,9 +51,10 @@ Version 2.3
 • قانون‌های آماده و مدیریت قانون‌ها در تب ترافیک؛ کلیک روی پرچم کشور در نقشه.
 • شورتکات‌های کلود: با راست‌کلیک، دسترسی فایل، افزونه‌ها و سرورهای آن مدیریت می‌شود.
 • پنجره‌ی مرحله‌ها هنگام اجرای برنامه‌ی تونلی، با تست دوباره و لغو. با کلیک روی نمودار سرعت، تأخیر دیده می‌شود.
-• انتخاب رفتار هنگام بسته شدن برنامه: قطع اینترنت آن‌ها (پیش‌فرض)، بستن برنامه‌ها، یا هیچ کار.
+• انتخاب رفتار برنامه‌ها هنگام بسته شدن برنامه.
 • با عوض کردن اکانت برنامه‌ی باز، تا آماده شدن اکانت تازه اینترنتش بسته می‌ماند.
 • رفع شد: هنگ کامل پنجره، نبودن رنگ ردیف‌ها، قرمز ماندن وضعیت زنجیره، فهرست اکانت‌ها در زنجیره.
+• منوی ابزارها گروه‌بندی شد. تنظیمات قفل اینترنت در گزینه‌ها، بخش تنظیمات است (حالت پیشرفته).
 
 نسخه‌ی ۲.۳
 • اجرای هم‌زمان دو هسته، وارد کردن از کیوآر، نقشه‌ی متحرک، چند پیوست در هوش مصنوعی، اشتراک کلش و اتصال خودکار.
@@ -60,8 +84,12 @@ Version 2.3
         ("TUNNEL AND ACCOUNTS", "تونل و اکانت‌ها"),
         ("• Each program has its own route: an account, the automatic best one, or direct.",
          "• هر برنامه مسیر خودش را دارد: یک اکانت، بهترین اکانت به انتخاب خودکار، یا اینترنت مستقیم."),
-        ("• Add links, subscriptions (also Clash), QR codes, OpenVPN files, VPN Gate or Psiphon.",
-         "• لینک، اشتراک، کیوآر، فایل اوپن‌وی‌پی‌ان، وی‌پی‌ان گیت یا سایفون اضافه کنید."),
+        ("• Add links, subscriptions (also Clash), QR codes, OpenVPN files, VPN Gate, Psiphon or Tor.",
+         "• لینک، اشتراک، کیوآر، فایل اوپن‌وی‌پی‌ان، وی‌پی‌ان گیت، سایفون یا تور اضافه کنید."),
+        ("• \"Connect at any cost\" (Tools menu) tries accounts, chains and free servers until one works.",
+         "• «اتصال به هر قیمتی» در منوی ابزارها اکانت‌ها، زنجیره‌ها و سرورهای رایگان را امتحان می‌کند تا یکی وصل شود."),
+        ("• Opera VPN and Hola VPN (Add menu) are unofficial and carry TCP only. If one does not connect directly, put it second in a chain, after your own account.",
+         "• وی‌پی‌ان اپرا و وی‌پی‌ان هولا (از منوی افزودن) غیررسمی‌اند و فقط ترافیک تی‌سی‌پی را می‌برند. اگر مستقیم وصل نشد، آن را حلقه‌ی دوم زنجیره و بعد از اکانت خودتان بگذارید."),
         ("• VPN Gate servers belong to strangers who can see the traffic.",
          "• سرورهای وی‌پی‌ان گیت متعلق به افراد ناشناس است و آن‌ها می‌توانند ترافیک را ببینند."),
         ("• Two cores work together; missing ones are installed from the core settings.",

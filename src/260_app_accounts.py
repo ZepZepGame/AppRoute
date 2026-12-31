@@ -3,7 +3,7 @@
         return (("Edit", self.acc_edit), ("Set as default", self.acc_set_default), ("Duplicate", self.acc_duplicate),
                 ("Delete", self.acc_delete),
                 ("Move up", lambda: self.acc_move(-1)), ("Move down", lambda: self.acc_move(1)),
-                ("Copy share link", self.acc_copy),
+                ("Share...", self.acc_share),                                   # SZ4
                 ("Show QR code...", self.qr_show),
                 ("Full test", lambda: self.acc_full_test("selected")),
                 ("Full test (all)", lambda: self.acc_full_test("all")),
@@ -87,89 +87,59 @@
             return m
         self.ovpn_fa()
         self.share_fa()
-        add = drop("Add", (("Manual...", self.acc_add_manual), ("Paste text...", self.acc_paste_dialog), ("From clipboard", self.acc_paste),
-                           ("From file...", self.acc_from_file),
-                           ("From shared file (.arshare)...", self.share_open), ("v2rayN file (guiNDB.db / guiNConfig.json)...", self.acc_from_v2rayn),
-                           ("Subscription...", self.acc_add_sub),
-                           ("QR code from image file...", self.qr_from_file),
-                           ("QR code from clipboard image", self.qr_from_clipboard),
-                           ("QR code from screen", self.qr_from_screen), ("Psiphon config file...", self.psiphon_add),
-                           ("VPN Gate: get servers...", self.vpngate_get),
-                           ("VPN Gate: test servers", self.vpngate_test),
-                           ("VPN Gate: simultaneous connections...", self.vpngate_limit)))
-        add.add_separator()
-        add.add_command(label="Auto groups...", command=self.acc_groups)
-        self.failover_menu_build(add)                                               # 9C.7
-        mba = ttk.Menubutton(tools.add_group(), text="Actions")                  # U12: ۱۱ دکمه‌ی نوار + Export شدند یک منو (همان موارد راست‌کلیک هم هست)
-        ma = tk.Menu(mba, tearoff=0)
-        for label, cmd in self.acc_commands():
-            ma.add_command(label=label, command=cmd)
-        ma.add_separator()
-        mex = tk.Menu(ma, tearoff=0)
-        for s, a in (("Selected", False), ("All", True)):
-            for t, k in (("clipboard", "text"), ("clipboard (base64)", "b64"), ("file...", "file")):
-                mex.add_command(label=f"{s} → {t}", command=lambda a=a, k=k: self.acc_export(a, k))
-        ma.add_cascade(label="Export", menu=mex)
-        ma.add_command(label="Send to another system...", command=self.share_dialog)
-        mba["menu"] = ma
-        mba.pack(side="left")
+        FA_UI.setdefault("Import...", "وارد کردن...")
+        FA_UI.setdefault("QR code", "کیوآر")
+        drop("Add", (("Manual...", self.acc_add_manual), ("Import...", self.acc_paste_dialog),      # SZ2
+                           ("Subscription...", self.acc_add_sub), ("QR code", self.qr_auto))).master.configure(style="Add.TMenubutton")   # RQ5
         mb = ttk.Menubutton(tools.add_group(), text="Test")                     # 7.5
         tm = tk.Menu(mb, tearoff=0)
-        for title, kind in (("TCP ping", "tcp"), ("Real delay", "real")):
-            sub = tk.Menu(tm, tearoff=0)
-            for lab, scope in (("Selected", "selected"), ("Current view (filter / group)", "view"),
-                               ("All accounts", "all")):
-                sub.add_command(label=lab, command=lambda k=kind, s=scope: self.acc_test(k, s))
-            tm.add_cascade(label=title, menu=sub)
-        sub = tk.Menu(tm, tearoff=0)                                             # 7.6
-        for lab, scope in (("Selected", "selected"), ("Current view (filter / group)", "view"),
-                           ("All accounts (one by one)", "all")):
-            sub.add_command(label=lab, command=lambda s=scope: self.acc_speed(s))
-        tm.add_cascade(label="Speed test (download)", menu=sub)
-        sub = tk.Menu(tm, tearoff=0)                                             # 7.7
-        for lab, scope in (("Selected", "selected"), ("Current view (filter / group)", "view"),
-                           ("All accounts (one by one)", "all")):
-            sub.add_command(label=lab, command=lambda s=scope: self.acc_info(s))
-        tm.add_cascade(label="Info (exit IP / country / ISP / DNS)", menu=sub)
-        tm.add_separator()
-        tm.add_command(label="Cancel test", command=self.acc_test_cancel)
-        tm.add_separator()
-        tm.add_command(label="Sort by delay", command=self.acc_sort_delay)
-        tm.add_command(label="Sort by speed", command=self.acc_sort_speed)
-        tm.add_command(label="Select fastest", command=self.acc_select_fastest)
-        tm.add_command(label="Remove dead (timeouts)...", command=self.acc_remove_dead)
+        FA_UI.setdefault("Delay test", "تست تأخیر")
+        FA_UI.setdefault("Speed test", "تست سرعت")
+        FA_UI.setdefault("IP info", "اطلاعات آی‌پی")
+
+        def scoped(fn):                          # SZ1: انتخاب‌شده‌ها؛ بدون انتخاب = همه
+            return lambda: fn("selected" if self.acc_selected() else "all")
+        for lab, fn in (("Delay test", lambda s: self.acc_test("real", s)), ("Speed test", self.acc_speed),
+                        ("IP info", self.acc_info), ("Full test", self.acc_full_test)):
+            tm.add_command(label=lab, command=scoped(fn))
+        tm.add_command(label="Stop", command=lambda: self.acc_full_stop() if getattr(self, "_ft", None)
+                       else self.acc_test_cancel())
         tm.add_separator()
         tm.add_command(label="Test settings...", command=self.acc_test_settings)
         mb["menu"] = tm
         mb.pack(side="left")
         self.acc_search_build(tools.add_group())
         # نوارهای پیشرفت ردیف جدای خودشان را دارند و فقط حین تست دیده می‌شوند؛ دکمه‌های بالا هیچ‌وقت جابه‌جا نمی‌شوند
-        prog = self._acc_prog = ttk.Frame(page)
+        prog = self._acc_prog = ttk.Frame(self.test_dock)                        # TP2: پایین تب، نه زیر دکمه‌ها
         g = self._acc_prog_one = ttk.Frame(prog)                                 # تست تکی
         g2 = self._acc_prog_full = ttk.Frame(prog)                               # V5: Full test (Stop + progress + step label)
         self.test_bar = ttk.Progressbar(g, length=160, mode="determinate")
         self.test_bar.pack(side="left", padx=(0, 4))
+        self.test_pct = ttk.Label(g, text="0%", width=5)
+        self.test_pct.pack(side="left")
         self.test_cancel_btn = ttk.Button(g, text="Cancel", command=self.acc_test_cancel, state="disabled")
         self.test_cancel_btn.pack(side="left")
         self.ft_btn = ttk.Button(g2, text="Stop full test", command=self.acc_full_stop, state="disabled")
         self.ft_btn.pack(side="left")
         self.ft_bar = ttk.Progressbar(g2, length=160, mode="determinate", maximum=1000)
         self.ft_bar.pack(side="left", padx=4)
+        self.ft_pct = ttk.Label(g2, text="0%", width=5)
+        self.ft_pct.pack(side="left")
         self.ft_lbl = ttk.Label(g2, text="")
-        self.ft_lbl.pack(side="left", fill="x", expand=True)
-        self._ft = None
+        self._ft = None                  # ft_lbl نشان داده نمی‌شود: متن در همان خط وضعیت است
+        self.trep_click(self.test_bar, self.test_pct, self.ft_bar, self.ft_pct, self.ft_lbl)     # TP3
 
     def acc_progress_sync(self):
         """ردیف پیشرفت: حین Full test فقط نوار کلی، حین تست تکی فقط نوار همان تست، وگرنه هیچ."""
         full = bool(getattr(self, "_ft", None))
         if not (full or self._test_busy):
-            self._acc_prog.pack_forget()
+            self._acc_prog.grid_remove()
             return
         show, hide = ((self._acc_prog_full, self._acc_prog_one) if full
                       else (self._acc_prog_one, self._acc_prog_full))
         hide.pack_forget()
         show.pack(fill="x")
-        self._acc_prog.pack(fill="x", pady=(0, 4), after=self._acc_tools)
+        self._acc_prog.grid(row=0, column=1, sticky="e", padx=(8, 0))
 
     # ---------- ماوس: کشیدن از ردیف انتخاب‌نشده = انتخاب بازه؛ کشیدن ردیف انتخاب‌شده = جابه‌جایی ----------
     _acc_drag = None
@@ -180,6 +150,9 @@
         if e.state & 0x0005 or tv.identify_region(e.x, e.y) in ("heading", "separator"):     # Shift/Ctrl = رفتار عادی
             return None
         row, sel = tv.identify_row(e.y), tv.selection()
+        if row in self._acc_members and self.acc_sign_hit(e, row):
+            tv.focus_set()
+            return self.acc_toggle(row)
         self._acc_drag = {"row": row, "y": e.y, "moved": False, "mode": "move" if row and row in sel else "select"}
         tv.focus_set()
         if self._acc_drag["mode"] == "select":
@@ -241,7 +214,10 @@
 
     def acc_drag_drop(self, target):
         tv = self.acc_tree
-        view = list(tv.get_children())
+        mine = next((set(m) for h, m in self._acc_members.items() if h != self.ACC_CHAIN_GROUP and target in m), None)
+        if mine is None:            # سرگروه/زنجیره/فضای خالی: جابه‌جایی فقط داخل همان گروه
+            return
+        view = [i for i in self.acc_visible() if i in mine]
         new = self.acc_reorder(view, tv.selection(), target)
         if new is None:
             return
@@ -257,15 +233,58 @@
         self.save_soon()
         self.acc_done("Moved")
 
+    FA_UI.setdefault("Delete accounts", "حذف حساب‌ها")
+    FA_UI.setdefault("Edit subscription...", "ویرایش اشتراک...")
+    FA_UI.setdefault("Delete subscription...", "حذف اشتراک...")
+    FA_UI.setdefault("Update all subscriptions", "به‌روزرسانی همه‌ی اشتراک‌ها")
+
     def acc_context(self, e):
         tv = self.acc_tree
         if tv.identify_region(e.x, e.y) == "heading":
             return self.acc_column_menu(e)
         row = tv.identify_row(e.y)
+        if row.startswith("h:"):                                   # حساب ذخیره = منوی اشتراک خودش
+            row = "g:" + row.split(":")[1]
+            tv.selection_set(row)
         if row and row not in tv.selection():
             tv.selection_set(row)
         tv.focus_set()
         m = tk.Menu(self, tearoff=0)
+        head = self.acc_header_focus()
+        if head == self.ACC_CHAIN_GROUP:                          # AG2: سرگروه زنجیره‌ها
+            m.add_command(label="New chain", command=lambda: (self.tun_nb.select(4), self.chain_new()))
+            m.add_command(label="Expand / collapse all", command=self.acc_toggle_all)
+            m.tk_popup(e.x_root, e.y_root)
+            return
+        if head:                                                  # سرگروه: کارهای کل گروه
+            ids = list(self._acc_members[head])
+            sid = head[2:]
+            sub = self.tstore.get_sub(sid) if sid else None
+            if sub:                                               # SZ11: کارهای تب Subscriptions
+                m.add_command(label="Update", command=lambda: self.sub_update(False, ids=[sid]))
+                m.add_command(label="Update through another account (⛓)",
+                              command=lambda: self.sub_update(False, chain=True, ids=[sid]))
+                m.add_command(label="Edit subscription...", command=lambda: self.sub_dialog(self.tstore.get_sub(sid)))
+                m.add_command(label="Delete subscription...", command=lambda: self.sub_delete([sid]))
+                if sub.get("reserve"):
+                    m.add_command(label="Use now (move into accounts)", command=lambda: self.sub_reserve_set([sid], False))
+                else:
+                    m.add_command(label="Keep for later (no testing)", command=lambda: self.sub_reserve_set([sid], True))
+                m.add_separator()
+            if ids:
+                for label, cmd in (("Delay test", lambda: self.acc_test("real", ids)),
+                                   ("Speed test", lambda: self.acc_speed(ids)),
+                                   ("IP info", lambda: self.acc_info(ids)),
+                                   ("Full test", lambda: self.acc_full_test(ids))):
+                    m.add_command(label=label, command=cmd)
+                m.add_command(label="Share...", command=self.acc_share)
+                m.add_command(label="Delete accounts", command=self.acc_delete)
+                m.add_separator()
+            m.add_command(label="Add subscription...", command=self.acc_add_sub)
+            m.add_command(label="Update all subscriptions", command=lambda: self.sub_update(True))
+            m.add_command(label="Expand / collapse all", command=self.acc_toggle_all)
+            m.tk_popup(e.x_root, e.y_root)
+            return
         cid = self.chain_focus_id()                              # CH5: دستورهای اکانت برای زنجیره بی‌معنی‌اند
         if cid:
             for label, cmd in (("Edit chain", self.chain_open), ("Test path", lambda c: (self.chain_open(c), self.chain_test(c))),
@@ -276,13 +295,6 @@
             return
         for label, cmd in self.acc_commands():
             m.add_command(label=label, command=cmd)
-        single = tk.Menu(m, tearoff=0)
-        for label, cmd in (("TCP ping", lambda: self.acc_test("tcp", "selected")),
-                           ("Test delay", lambda: self.acc_test("real", "selected")),
-                           ("Speed test", lambda: self.acc_speed("selected")),
-                           ("Info (IP / location)", lambda: self.acc_info("selected")),
-                           ("Detect location (server)...", self.acc_detect_location)):
-            single.add_command(label=label, command=cmd)
         sel = self.acc_selected()                                                  # W2: برنامه‌های متصل به این اکانت
         if sel:
             att = self.acc_apps_map().get(sel[0]["id"], [])
@@ -298,19 +310,30 @@
             m.add_cascade(label="Rules", menu=self.account_rules_menu(m, [a["id"] for a in sel]))
             self.chain_fa()
             m.add_cascade(label="Test through chain", menu=self.via_menu(m))
-        m.add_cascade(label="Single tests", menu=single)
+        m.add_separator()
+        for label, cmd in (("Delay test", lambda: self.acc_test("real", "selected")),
+                           ("Speed test", lambda: self.acc_speed("selected")),
+                           ("IP info", lambda: self.acc_info("selected")),
+                           ("Detect location (server)...", self.acc_detect_location),
+                           ("Select fastest", self.acc_select_fastest),
+                           ("Remove dead (timeouts)...", self.acc_remove_dead)):
+            m.add_command(label=label, command=cmd)
         m.add_separator()
         for label, cmd in (("Paste from clipboard", self.acc_paste), ("Select all", lambda: self.acc_select("all")),
                            ("Invert selection", lambda: self.acc_select("invert")),
                            ("Clear selection", lambda: self.acc_select("none")),
-                           ("Export selected to file...", lambda: self.acc_export(False, "file")),
-                           ("Send to another system...", self.share_dialog)):
+                           ("Expand / collapse all", self.acc_toggle_all)):
             m.add_command(label=label, command=cmd)
+        m.add_separator()
+        m.add_command(label="Add subscription...", command=self.acc_add_sub)
+        m.add_command(label="Update all subscriptions", command=lambda: self.sub_update(True))
+        m.add_command(label="Auto groups...", command=self.acc_groups)             # SZ6: گروه‌ها و Failover در یک پنجره
         m.tk_popup(e.x_root, e.y_root)
 
     def acc_sig(self):
         with self.tstore.lock:
             return hash((self.tstore.data.get("default_account"), json.dumps(self.tstore.accounts, sort_keys=True),
+                         tuple((s["id"], s["name"]) for s in self.tstore.data["subs"]),
                          tuple((i.get("id"), i.get("tunnel", ""), i.get("name")) for i in getattr(self, "items", []))))      # W2: ستون Programs با تغییر آیتم‌ها تازه شود
 
     def acc_done(self, msg, save=True):
@@ -322,16 +345,21 @@
         return "break"
 
     def acc_selected(self, everything=False):
-        ids = self.acc_tree.get_children() if everything else self.acc_tree.selection()
+        ids = self._acc_view if everything else self.acc_expand(self.acc_tree.selection())
         return [a for a in map(self.tstore.get_account, ids) if a]
 
     def acc_select(self, kind):
         tv = self.acc_tree
-        rows, sel = tv.get_children(), set(tv.selection())
-        tv.selection_set(rows if kind == "all" else [r for r in rows if r not in sel] if kind == "invert" else [])
+        rows, sel = self.acc_visible(), set(tv.selection())
+        if kind == "invert":
+            sel = set(self.acc_expand(tv.selection()))
+        tv.selection_set(rows if kind == "all" else [r for r in rows if r not in sel and r not in self._acc_members]
+                         if kind == "invert" else [])
         return "break"
 
     def acc_set_default(self):
+        if self.acc_header_focus():
+            return self.acc_toggle(self.acc_header_focus())
         sel = self.acc_selected()
         if sel:
             self.tstore.set_default(sel[0]["id"])
@@ -359,11 +387,13 @@
         if cid:
             self.chain_open(cid)
             return "break"
+        if self.acc_header_focus():
+            return self.acc_toggle(self.acc_header_focus())
         sel = self.acc_selected()
         if not sel:
             return "break"
         a = sel[0]
-        if a["protocol"] == "psiphon":
+        if a["protocol"] in ("psiphon", "opera"):
             self.psiphon_rename(a)
             return "break"
         with self.tstore.lock:
@@ -413,7 +443,7 @@
 
     def acc_detect_location(self):
         """T2.3: کشور از IP سرور اکانت. آدرس سرور به سرویس بیرونی می‌ره پس فقط با تایید کاربر."""
-        sel = [a for a in self.acc_selected() if (a.get("geo") or {}).get("src") != "manual" and a.get("address")]
+        sel = [a for a in self.acc_selected() if (a.get("geo") or {}).get("src") != "manual" and a.get("address") and a["protocol"] != "opera"]
         if not sel:
             self.tun_status.config(text=fa_text('No account selected for location detection'))
             return "break"
@@ -530,6 +560,7 @@
             return True
 
         def detect_lost():
+            self.acc_reveal(lost)
             self.acc_tree.selection_set([i for i in lost if self.acc_tree.exists(i)])
             self.acc_detect_location()
         detect = ttk.Button(bar, command=detect_lost)
@@ -609,11 +640,11 @@
                 state["fx"].redraw()
 
         def cc_at():
-            tags = cv.gettags("current")
-            return tags[1] if len(tags) > 1 and tags[0] == "dot" else ""
+            tags = mapfx_tags_under(cv, "dot")          # حتی اگر خط ترافیک روی نقطه باشد
+            return tags[1] if len(tags) > 1 else ""
 
         def me_hit():
-            return "me" in cv.gettags("current")
+            return bool(mapfx_tags_under(cv, "me"))
 
         def hover(e):
             cv.delete("tip")
@@ -635,6 +666,7 @@
             cc = cc_at()
             view["click"] = (e.x, e.y, cc) if cc else None                     # MP16
             if cc:
+                self.acc_reveal(a["id"] for a in groups[cc][2])
                 ids = [a["id"] for a in groups[cc][2] if self.acc_tree.exists(a["id"])]
                 self.acc_tree.selection_set(ids)
                 if ids:
@@ -696,6 +728,7 @@
                 for label, act in (("Use", self.acc_set_default), ("Test", lambda: self.acc_test("real", "selected")),
                                    ("Set location...", self.acc_set_location)):
                     def run(aid=a["id"], act=act):
+                        self.acc_reveal([aid])
                         if self.acc_tree.exists(aid):      # ردیف ممکنه با فیلتر جدول مخفی باشه
                             self.acc_tree.selection_set(aid)
                             act()
@@ -827,7 +860,10 @@
         self.update_rows()
 
     def acc_dblclick(self, e):
-        if self.acc_tree.identify_region(e.x, e.y) == "cell":
+        if self.acc_tree.identify_region(e.x, e.y) in ("cell", "tree"):
+            row = self.acc_tree.identify_row(e.y)
+            if row in self._acc_members:                 # روی + / − کلیک اول کافی است
+                return "break" if self.acc_sign_hit(e, row) else self.acc_toggle(row)
             self.after_idle(self.acc_edit)
             return "break"
 
@@ -864,6 +900,7 @@
                 return "break"
         targets = [{"id": a["id"], "name": a["name"], "address": a["address"], "port": a["port"],
                     "was_ok": (a.get("delay_ms") or 0) > 0 or any(health_samples(a)),
+                    "ps": a["protocol"] == "psiphon",
                     "ovpn": a["extra"].get("ovpn") if a["protocol"] == "openvpn" else None} for a in accts]
         url, tmo = self.test_cfg("test_url"), int(self.test_cfg("test_timeout_ms"))
         tcp_tmo = int(self.test_cfg("tcp_timeout_ms")) / 1000.0
@@ -878,7 +915,10 @@
 
         def job():
             tags = skipped = clash = None
-            if kind == "real" and any(t["ovpn"] is None for t in targets):
+            # سایفون: هر اکانت یک هسته‌ی سنگین است؛ بعد از بقیه و دسته‌دسته تست می‌شود
+            ps = [t for t in targets if t["ps"]] if kind == "real" else []
+            rest = [t for t in targets if not t["ps"]] if ps else targets
+            if kind == "real" and any(t["ovpn"] is None for t in rest):
                 tags, skipped, clash = self.test_core_ready()
             ovpn_slots = threading.Semaphore(6)      # VG6a: هر تست OpenVPN یک پروسه است
 
@@ -918,7 +958,16 @@
 
             def res(t, ok, val):
                 self._bgq.put((self.acc_test_result, (True, (kind, t["id"], ok, val))))
-            return run_parallel(targets, one, workers, self._test_cancel, res)
+            count = run_parallel(rest, one, workers, self._test_cancel, res)
+            # اگر هسته‌ی زنده همه‌ی جاها را گرفته باشد، تک‌تک تست می‌شود و یکی از اتصال‌ها موقتا متوقف می‌شود
+            free = max(1, min(PSIPHON_TEST_BATCH, PSIPHON_MAX_PROCS - psiphon_running(exclude="probe")))
+            for i in range(0, len(ps), free):
+                if self._test_cancel.is_set():
+                    break
+                batch = ps[i:i + free]
+                tags, skipped, clash = self.test_core_ready(need=[t["id"] for t in batch])
+                count += run_parallel(batch, one, len(batch), self._test_cancel, res)
+            return count
         self.run_bg(job, self.acc_test_done)
         return "break"
 
@@ -1080,6 +1129,7 @@
 
     def acc_test_done(self, ok, res):
         self._test_busy = False
+        self.psiphon_test_release()
         self.test_cancel_btn.state(["disabled"])
         self.acc_progress_sync()
         self._tcore_last = time.time()

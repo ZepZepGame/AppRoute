@@ -345,6 +345,7 @@ foreach($p in $env:SM_LNKS.Split('|')){
             messagebox.showinfo("Import", fa_text("AppRoute itself cannot be added to its own list."), parent=self)
         self.ask_route(self.items[before:])
         self.ask_isolate(self.items[before:])
+        self.same_exe_check(self.items[before:])                # TT1 (340)
         self.ask_cooldown(self.items[before:])
         self.save()
         self.refresh_tree(select=last["id"] if last else None)
@@ -356,7 +357,7 @@ foreach($p in $env:SM_LNKS.Split('|')){
 
     def ask_cooldown(self, new):
         """بعد از افزودن بپرس برنامه کول‌داون می‌خواهد یا نه (تنظیم ask_cooldown_add خاموش = پیش‌فرض، بدون سؤال)."""
-        if not new or not self.settings.get("ask_cooldown_add", True):
+        if not new or not self.settings.get("ask_cooldown_add", False):
             return
         who = f"«{new[0]['name']}»" if len(new) == 1 else fa_text('{0} new programs').format(len(new))
         if not messagebox.askyesno("Cooldown", fa_text('Should {0} have a cooldown after closing?\n\nYes = {1} hours (can be changed in Edit)\nNo = no cooldown').format(who, "%g" % COOLDOWN_HOURS), parent=self):
@@ -684,29 +685,45 @@ foreach($p in $env:SM_LNKS.Split('|')){
         it["fw"] = False
         self.save_soon()
 
-    def fw_remove_all(self):
-        if not IS_WIN:
+    def fw_stale_names(self, names):
+        """SZ9: از نام قانون‌ها فقط قانون پروکسیِ مانده (برنامه‌ی بسته یا حذف‌شده). kill-switch (ks-) و نگهبان خروج (guard-) دست نمی‌خورند."""
+        if not self.items:              # لیست خالی/لود نشده: چیزی پاک نشود
+            return []
+        busy = {i["id"] for i in self.items if self.states.get(i["id"]) == "running" or self.owned.get(i["id"])
+                or self.pids.get(i["id"]) or i["id"] in self.jobs}
+        out = []
+        for n in sorted(set(names)):
+            rest = n[len(FW_PREFIX):]
+            if n.startswith(FW_PREFIX) and not rest.startswith(("ks-", "guard-")) and rest not in busy:
+                out.append(n)
+        return out
+
+    def fw_cleanup_stale(self):
+        """SZ9: پاکسازی بی‌صدای قانون‌های قدیمی پروکسی (فقط Admin)؛ قفل «فقط تونل» و Lockdown پیشوند دیگری دارند."""
+        if not (IS_WIN and self.admin):
             return
-        if not self.admin:
-            messagebox.showinfo("Firewall", fa_text('To remove firewall rules the program must run as Administrator (Proxy > Restart as administrator).'))
-            return
-        active = [i for i in self.items if i.get("fw") and self.states.get(i["id"]) == "running"]
-        msg = fa_text('Remove all firewall rules this program created for proxies?')
-        if active:
-            msg += fa_text('\n\n{0} programs are Running now and will no longer be limited to the proxy after removal.').format(len(active))
-        if not messagebox.askyesno("Firewall", msg):
-            return
-        ps = f"Get-NetFirewallRule -DisplayName '{FW_PREFIX}*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule"
-        try:
-            subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True,
-                           stdin=subprocess.DEVNULL, creationflags=NO_WINDOW, timeout=60)
-        except Exception as e:
-            messagebox.showerror("Firewall", fa_text('Not removed:\n{0}').format(e))
-            return
-        for it in self.items:
-            it["fw"] = False
-        self.save_soon()
-        self.flash(fa_text('Proxy firewall rules removed'))
+        ps = f"Get-NetFirewallRule -DisplayName '{FW_PREFIX}*' -ErrorAction SilentlyContinue | ForEach-Object {{ $_.DisplayName }}"
+
+        def work():
+            r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True, text=True,
+                               errors="replace", stdin=subprocess.DEVNULL, creationflags=NO_WINDOW, timeout=60)
+            return [x.strip() for x in r.stdout.splitlines() if x.strip()]
+
+        def done(ok, names):
+            if not ok:
+                self.log(f"firewall cleanup failed: {names}")
+                return
+            gone = {n for n in self.fw_stale_names(names) if self.netsh("delete", "rule", f"name={n}")[0] == 0}
+            if not gone:
+                return
+            for it in self.items:
+                if FW_PREFIX + it["id"] in gone:
+                    it["fw"] = False
+                    self.fw_cov.pop(it["id"], None)
+            self.save_soon()
+            self.log(f"firewall: {len(gone)} old proxy rule(s) removed")
+        self.run_bg(work, done)
+
 
     def restart_admin(self, ask=True):
         if not IS_WIN:
@@ -760,11 +777,21 @@ foreach($p in $env:SM_LNKS.Split('|')){
             return None
 
     def show_about(self):
-        messagebox.showinfo(
-            "About", fa_text('AppRoute {0}\n\nProgram manager, tunnel and AI assistant.\n\nTunnel engine: sing-box (SagerNet), GPL-3.0-or-later\nhttps://github.com/SagerNet/sing-box\n\nMap data: Natural Earth (public domain), world-atlas\nFlags: flag-icons (MIT)\nOptional: cryptography (backup encryption)\n\nData stays next to the program in the sm_data folder; nothing is sent without your permission.').format(APP_VERSION) + "\n\nXray-core (XTLS), MPL-2.0\nhttps://github.com/XTLS/Xray-core"
-            + ("\n\npsiphon-tunnel-core (Psiphon Inc.), GPL-3.0\nhttps://www.gnu.org/licenses/gpl-3.0.html\n"
-               + psiphon_source_link() if psiphon_available() else ""),
-            parent=self)
+        fa = get_lang() == "fa"
+        intro = ("مدیر برنامه‌ها با مسیر شبکه‌ی جدا برای هر برنامه: اکانت‌ها و زنجیره‌ها، تور، اپرا، هولا، اوپن‌وی‌پی‌ان و سایفون، و دستیار هوش مصنوعی." if fa else
+                 "Program manager with a separate network route per program: accounts and chains, Tor, Opera, Hola, "
+                 "OpenVPN and Psiphon, plus an AI assistant.")
+        data = ("داده‌ها روی همین رایانه می‌ماند (در پوشه‌ی داده‌ی برنامه):" if fa else
+                "Data stays on this computer, in:") + "\n" + DATA_ROOT
+        credits = ("sing-box (SagerNet), GPL-3.0-or-later\nhttps://github.com/SagerNet/sing-box"
+                   "\nXray-core (XTLS), MPL-2.0\nhttps://github.com/XTLS/Xray-core"
+                   "\nsm-tor (own client, not official Tor), GPL-3.0; obfs4 (Yawning Angel)"
+                   "\nopera-proxy, hola-proxy (Snawoot), MIT"
+                   "\nNatural Earth, world-atlas; flag-icons (MIT)")
+        if psiphon_available():
+            credits += ("\npsiphon-tunnel-core (Psiphon Inc.), GPL-3.0\nhttps://www.gnu.org/licenses/gpl-3.0.html\n"
+                        + psiphon_source_link())
+        messagebox.showinfo("About", "\n\n".join((f"AppRoute {APP_VERSION}", intro, credits, data)), parent=self)
 
     CHANGES_TEXT = (
         "What's new\n"
@@ -949,6 +976,7 @@ foreach($p in $env:SM_LNKS.Split('|')){
         self.tstore = TunnelStore()
         self.tstore.load()
         self.migrate_proxy()
+        self.after(10000, self.fw_cleanup_stale)     # SZ9: بعد از چند tick تا وضعیت برنامه‌ها معلوم باشد
         lp = getattr(self, "_legacy_pf", None) or {}
         if lp:                                       # one-time migration of old UDP/LAN options (only if the user had turned them off)
             with self.tstore.lock:

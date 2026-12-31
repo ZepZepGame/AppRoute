@@ -8,6 +8,8 @@
         for en, fa in (
                 ("When AppRoute closes or crashes", "وقتی برنامه بسته می‌شود یا کرش می‌کند"),
                 ("Cut the internet of tunneled programs", "اینترنت برنامه‌های تونل‌شده قطع شود"),
+                ("Ask whether to close them (on a crash their internet is cut)",
+                 "پرسیده شود که بسته شوند یا نه (موقع کرش اینترنتشان قطع می‌شود)"),
                 ("Close tunneled programs", "برنامه‌های تونل‌شده بسته شوند"),
                 ("Do nothing (they connect directly)", "هیچ کاری نشود (مستقیم وصل می‌شوند)"),
                 ("Only programs opened from the list are covered. Cutting the internet needs Administrator.",
@@ -30,10 +32,10 @@
             iid = it["id"]
             if self.states.get(iid) != "running":
                 continue
-            if iid not in self.tunnel_live and it.get("tunnel") in ("", None, "off"):
+            if iid not in self.tunnel_live:        # فقط برنامه‌هایی که از فهرست روی تونل باز شده‌اند؛ کرومِ از قبل باز قطع نشود
                 continue
             paths, pids = set(), []
-            if iid in self.tunnel_live and not self.inst_on(it):
+            if not self.inst_on(it):
                 paths.update(self.tunnel_app(it, self.tunnel_live[iid])["paths"])
             for pid in self.owned.get(iid, {}):
                 info = self.proc_info.get(pid)
@@ -161,7 +163,7 @@
         def pick():
             self.settings["exit_action"] = var.get()
             self.save_soon()
-        for code, text in (("block", "Cut the internet of tunneled programs"), ("close", "Close tunneled programs"),
+        for code, text in (("block", "Ask whether to close them (on a crash their internet is cut)"), ("close", "Close tunneled programs"),
                            ("none", "Do nothing (they connect directly)")):
             ttk.Radiobutton(lf, text=text, value=code, variable=var, command=pick).pack(anchor="w")
         self.settings_hint(lf, fa_text("Only programs opened from the list are covered. Cutting the internet needs Administrator."))

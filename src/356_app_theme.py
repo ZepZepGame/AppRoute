@@ -41,9 +41,10 @@
     def theme_rowheight(self):
         try:
             import tkinter.font as tkfont
-            return max(24, int(tkfont.nametofont("TkDefaultFont").metrics("linespace")) + 10)
+            k = max(1.0, self.winfo_fpixels("1i") / 96.0)          # ZH7: حدود 32 پیکسل در 100٪
+            return max(int(round(32 * k)), int(tkfont.nametofont("TkDefaultFont").metrics("linespace")) + 12)
         except (tk.TclError, RuntimeError, ValueError):
-            return 26
+            return 32
 
     def theme_apply(self, first=False):
         """پالت را از settings می‌سازد و روی ttk / ویجت‌های tk / عنوان ویندوز اعمال می‌کند (زنده، بدون ری‌استارت)."""
@@ -106,31 +107,28 @@
             if txt is not None:
                 txt.tag_configure("warn", foreground=c["mid"])
                 txt.tag_configure("error", foreground=c["bad"])
-            # جدول‌ها: کل ردیف رنگی (متن + زمینه‌ی ملایم)؛ جدول اکانت‌ها نقطه‌ی رنگی هم دارد
+            # جدول‌ها: فقط متن ردیف رنگی (زمینه همان پیش‌فرض جدول)؛ جدول اکانت‌ها نقطه‌ی رنگی هم دارد
             k = max(1.0, self.winfo_fpixels("1i") / 96.0)
             dots = self.__dict__.setdefault("_dot_imgs", {})
-            tint = 0.20 if pal["mode"] == "dark" else 0.12
             for name, tags in (("acc_tree", (("good", "good"), ("mid", "mid"), ("bad", "bad"))),
                                ("tr_tree", (("Guarded", "good"), ("Direct", "mid"), ("Free", "mid"), ("Blocked", "bad")))):
                 tv = getattr(self, name, None)
                 if tv is None:
                     continue
-                if name == "acc_tree":                  # در ترافیک ستون #0 نام برنامه است و نباید باریک شود
-                    tv.configure(show="tree headings")
-                    tv.column("#0", width=int(40 * k), minwidth=int(40 * k), stretch=False)
                 for tag, level in tags:
                     if name == "acc_tree":
                         img = dots.get(c[level])
                         if img is None:
                             img = dots[c[level]] = self.dot_image(c[level], int(round(10 * k)))
                         tv.tag_configure(tag, image=img)
-                    tv.tag_configure(tag, foreground=c[level], background=mix(pal["surface"], c[level], tint))
+                    tv.tag_configure(tag, foreground=c[level])
                 if name == "acc_tree":                  # تست از طریق زنجیره: بنفش، جدا از سبز/زرد/قرمز
+                    tv.tag_configure("grp", foreground=pal["fg"], background=pal["surface2"])      # سرگروه اشتراک
                     vc = "#c39bff" if pal["mode"] == "dark" else "#7b2fbf"
                     img = dots.get(vc)
                     if img is None:
                         img = dots[vc] = self.dot_image(vc, int(round(10 * k)))
-                    tv.tag_configure("via", image=img, foreground=vc, background=mix(pal["surface"], vc, tint))
+                    tv.tag_configure("via", image=img, foreground=vc)
         except tk.TclError as e:
             self.log(f"level tags: {type(e).__name__}")
 
@@ -254,7 +252,10 @@
         except (tk.TclError, ValueError):
             hwnd = 0
         if hwnd:
-            dwm_style(hwnd, self._pal["mode"] == "dark", self._pal["bg"], self.settings.get("effects") != "off")
+            pal = self._pal
+            caption = mix(pal["surface2"], pal["accent"], 0.22)      # نوار عنوان جدا از بدنه‌ی پنجره
+            dwm_style(hwnd, pal["mode"] == "dark", caption, self.settings.get("effects") != "off",
+                      mix(pal["border"], pal["accent"], 0.45))
 
     def theme_dwm_all(self):
         if not IS_WIN:

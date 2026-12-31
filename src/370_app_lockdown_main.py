@@ -100,6 +100,7 @@
             self.o_ld.set(bool(self.settings.get("lockdown")))
             messagebox.showwarning("Lockdown", fa_text('Administrator needed; or run this file:\n{0}').format(LD_CMD), parent=self)
             return False
+        self.guard_release()        # «Restore internet» قطعِ جامانده از بستن برنامه (EG1) را هم برمی‌دارد
         ok, errors = lockdown_restore()
         if not ok:
             self.o_ld.set(True)
@@ -371,9 +372,7 @@
                 self.kill(t["id"])
             self.rescan()
             self.update_rows()
-        elif action == "block":
-            self.guard_act(self.guard_state())
-        elif running:
+        elif action != "none" and running:      # پیش‌فرض (block) هم بپرسد؛ قطع نت فقط موقع کرش است
             ans = self.exit_running_dialog(running)
             if ans is None:
                 return
@@ -382,6 +381,8 @@
                     self.kill(it["id"])
                 self.rescan()
                 self.update_rows()      # قانون‌های فایروال برنامه‌های بسته‌شده پاک می‌شن
+        if self.admin:
+            self.guard_release()      # بستن عادی هیچ برنامه‌ای را قطع نمی‌کند؛ قطع (EG1) فقط موقع کرش است
         try:
             self.settings["geometry"] = self.geometry()
             self.acc_store_widths()
@@ -610,7 +611,7 @@ if __name__ == "__main__":
     app.guard_start()                        # EG1
     app.log(f"dpi: {DPI_MODE}")
     def cleanup():                       # 11.4: خروج غیرعادی؛ قانون‌های دائمی (Lockdown/SMLock) عمدا می‌مونن
-        for fn in (app.killswitch_release, app.sysproxy_cleanup, app.mini_shutdown, app.core.shutdown, lambda: app.tcore and app.tcore.shutdown()):
+        for fn in (app.killswitch_release, app.sysproxy_cleanup, app.mini_shutdown, app.core.shutdown, lambda: app.tcore and app.tcore.shutdown(), app.layoutfix_stop):
             try:
                 fn()
             except Exception:
@@ -623,7 +624,7 @@ if __name__ == "__main__":
             app.after(1500, lambda c=CLI_CMD: app.ipc_dispatch(*c))
         else:
             app.after(300, app.tray_show)
-    if "--minimized" in sys.argv:
+    if "--minimized" in sys.argv and not app.settings.get("start_in_mini"):     # start_in_mini: پنجره پنهان می‌ماند و Mini باز می‌شود
         if app.tray and app.tray.ok:
             app.withdraw()
         else:

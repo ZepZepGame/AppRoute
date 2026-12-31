@@ -37,7 +37,12 @@
     نصب/بررسی هسته‌ی OpenVPN: ovpn_exe، ovpn_signed، ovpn_download، ovpn_run_installer، ovpn_setup (منوی Add در 260)
 378_app_psiphon.py
     (متدهای App) psiphon_add, psiphon_rename + ترجمه‌ی fa (منوی Add در 260)
+388_app_force_connect.py  (متدهای App، FC4/FC5/FC12: force_start/force_cancel/force_search — پنجره: force_window؛ موتور: force_start/force_search)
 389_app_exit_guard.py  (متدهای App، EG1: settings[exit_action] = block|close|none؛ نگهبان کرش --guard؛ crash_note)
+097a_opera_hola.py
+    Opera داخلی پایتون (OH): opera_digest_header, OperaClient (register/refresh/regions/discover), opera_tls (بدون SNI + بررسی گواهی), OperaTunnel (پروکسی CONNECT روی 127.0.0.1)؛ تست شبکه: test_opera.py در ریشه. هنوز به UI وصل نیست
+097b_tor.py  (TO6a)
+    Tor: tor_bundled/install/exe_path, TorProcess (start/wait_ready/stop) برای sm-tor.exe از core_tor؛ پروکسی HTTP CONNECT. TorTunnel (زیرکلاس OperaTunnel) و tor_geoip؛ اکانت = protocol opera با path=tor:CC، اشتراک tor://؛ افزودن tor_add در 378a، نوع در 290، مسیریابی در 100
 098_vpngate.py  (VG1/VG3/VG4؛ OV2: کلاینت داخلی sing-box)
     ovpn_sanitize (allowlist), ovpn_endpoint, ovpn_test_config, ovpn_check, ovpn_probe (sing-box موقت), vpngate_parse/accounts/fetch؛ اکانت در 090 account_to_outbound، منو vpngate_get/test در 385
 100_singbox_config.py  (14 KB)
@@ -76,16 +81,24 @@
 157a_theme_round.py  (UI1/UI2-1: ROUND_RADIUS, round_coverage, round_image, round_element, RoundLabel (UI1-4: دکمه‌ی گرد Mini 245/246 و سربرگ پنل AI 180), theme_round؛ کلید/منودکمه/تب گوشه‌گرد؛ صدا از آخر theme_style در 157)
 157b_msgbox.py  (مسیج‌باکس تیره: MSG_PAL, msgbox_theme (از theme_apply در 356), msgbox_dialog, msgbox_install روی tkinter.messagebox)
     300: sel_actions_sync (دکمه‌های ردیف انتخاب‌شده) — 320: autostart_query/autostart_sync (وضعیت واقعی تسک؛ Settings و منوی ⋯/راست‌کلیک Mini)
+157c_autoscroll.py  (نوار اسکرول خودکار برای همه‌ی ttk.Scrollbarها: فقط وقت لازم دیده می‌شود)
+157d_table_lines.py  (TL1: همه‌ی ttk.Treeviewها — ردیف دو رنگ + خط ستون؛ table_theme از theme_style در 157)
 158_update_report.py  (منطق خالص 9C.13)
     UPDATE_DEFAULTS, REPORT_HOOK, version_tuple, version_newer, update_manifest_parse, update_due, update_status, update_download, update_backup, update_apply_cmd, report_scrub, report_build, report_preview, report_dir, report_queue_add, report_queue_list, report_send, report_flush
 158b_map_arcs.py  (MP1-MP15: قوس‌های متحرک نقشه؛ استفاده در acc_map از 260)
     MAPFX_*, mapfx_curve/at/width/state/links/blend, MapArcs (sample, redraw, paint, move_icon, labels, card, enter/leave, server_card, step, loop)
+378a_app_opera_hola.py
+    (متدهای App، OH4/OH5) opera_add (منوی Add در 260)، opera_sub_accounts (از sub_update_async در 340)
 379_app_map_fx.py  (متدهای App)
     mapfx_settings (جعبه‌ی Map در settings_tab_general از 359)
 159_win_proxy.py  (توابع سطح ماژول، P6)
     WINPROXY_KEY/BYPASS, SYSPROXY_MODES/LABELS, WinReg, MemReg (رجیستری ساختگی برای تست), win_proxy_get/set/pac_set/clear/restore/refresh, winhttp_proxy, pac_text
 160_mouse_uia.py  (24 KB)
     combo_bindings, combo_key, combo_label, validate_questions, exe_excluded, ComboFilter, MouseHook, UiaServer, grab_text (UIA_SCRIPT: Refine-Hit برای آیکون دسکتاپ), copy_selection, clean, __init__, feed, __init__, running, start, stop, _run, _loop, __init__, _start, query, request, stop, sig, opened, read
+161_layout_fix.py  (LF2/LF3: تبدیل چیدمان کیبورد)
+    lf_convert_text/token/is_word (خالص)، lf_installed_layouts/lf_layout_map (ویندوز)، LF_UIA، LfKeys، lf_replace_external، lf_ibeam
+390_app_layoutfix.py  (متدهای App، قبل از 370)
+    layoutfix_settings (از 359)، pick_langs/dialog، apply (از 240)، stop (cleanup در 370)، gate/fire/own
 165_expander.py
     SNIP_*, snip_normalize, snip_check, snip_match, snip_paste, TextExpander, running, start, stop, _paste, _run, _loop
 170_autofill_capture.py  (24 KB)
@@ -115,13 +128,14 @@
     load_special_templates, _base, special_kind, special_title, parse_chromium_profiles, parse_firefox_profiles, special_profiles, find_special_apps, build_special_args, build_special_cmdline, suggest_special_name, set_priority, spawn_unelevated, adv_launch, parse_hhmm, schedule_key, HistStore, hist_summary, fuzzy_score, rgba_png, icon_color, fallback_bgra, cooldown_step, key, __init__, _run, session, cooldown, rows, row, chunk, box
 220_flags_icons.py  (39 KB)
     flag_rgba, flag_pixels, compose_icon, parse_icon_ref, icon_source, win_icon_bgra, IconStore, wrap_name, grid_slot, blend, dot, render, __init__, get, load, _work, _done
-226_drag_select.py  (DS: drag_range, box_cells, DragSelect — کادر خط‌چین انتخاب با درگ برای همه‌ی Treeviewها؛ ساخت در build_notebook از 250؛ tv._row_drag = فقط از فضای خالی؛ نمای آیکونی: box_update/box_end در 230)
+226_drag_select.py  (DS: drag_range, box_cells, DragSelect — کادر خط‌چین انتخاب با درگ برای همه‌ی Treeviewها؛ ساخت در build_notebook از 250؛ tv._row_drag = فقط از فضای خالی؛ نمای آیکونی: box_update/box_end در 230؛ کلیدهای ویندوز همه‌ی Treeviewها: Shift/Ctrl+کلیک، Shift+جهت/Home/End/Page، Ctrl+A/C در shift_click، ctrl_click، shift_key، ctrl_key)
 230_icon_grid.py  (11 KB)
     IconGrid, __init__, request, scroll, yview_cmd, layout, redraw, draw_cell, see, at, select, select_many, toggle, on_press, on_drag, on_release, on_double, on_menu, on_wheel, on_key, on_motion, show_tip, hide_tip
 232_failover_logic.py  (3 KB)
     FAILOVER_DEFAULTS, FO_MAX_PROBE, failover_cfg, failover_state, failover_step (منطق خالص 9C.7)
 233_ip_check_logic.py  (2 KB، Y12 — منطق خالص، قبل از class App)
     ipchk_eq, ipchk_probe (درخواست از پورت اختصاصی آیتم به CF_TRACE), ipchk_verdict (mode: direct/idle/core_off/unsupported/probe_fail/no_conns/conns/probe -> (level, متن فارسی بدون IP کامل))
+234_force_logic.py  (FC1-FC3: force_target, force_candidates, force_budget_left, force_classify, force_probe — منطق خالص)
 235_mini_geometry.py  (2 KB)
     MINI_TILE, MINI_PAD, MINI_MAX_ROWS, mini_geometry
 236_mini_window.py  (7 KB)
@@ -234,6 +248,10 @@
     (آیتم «This app's IP» در fill_row_menu از 363 = راست‌کلیک و Mini؛ ترجمه fa در 156d)
 371_app_notify.py  (متدهای App، Y14 — قبل از 370 در parts.txt)
     NOTIFY_*، notify_gate(msg, level, key, many) — flash در 320 از آن رد می‌شود (سطح‌ها: info/notice/warn/error/safety)، ادغام هم‌کلید در 1.5s، تکرار info در 10s، settings[notify_info]
+391_app_acc_tree.py  (متدهای App، AG2 — قبل از 370 در parts.txt)
+    جدول درختی اکانت‌ها: acc_group_rows (دسته‌ی Chains + اشتراک‌ها)، acc_tree_show/acc_tree_fill، acc_visible، acc_group_info (مشخصات اشتراک پایین تب)، acc_sign_hit، acc_toggle/acc_toggle_all (داده‌ها از acc_refresh در 250)
+392_app_test_report.py  (متدهای App، TP1-TP3 — بعد از 391 و قبل از 370)
+    گزارش تست و نوار درصد پایین تب Tunnel: trep_dock (از build_tunnel_tab در 250؛ نوارهای 260 در self.test_dock)، trep_click/add/result/line/tick/sync/show (کادر 10 ثانیه‌ای)؛ نتیجه‌های 260/270/380 را دورپیچ می‌کند
 370_app_lockdown_main.py  (16 KB)
     elevate_if_needed, acquire_single_instance, report_crash, lockdown_save, lockdown_exit_save, lockdown_toggle, lockdown_turn_on, lockdown_resync, lockdown_turn_off, lockdown_status, lockdown_verify, remove_all_locks, lockdown_startup, lockdown_on_exit, exit_running_dialog, on_close, cleanup
 372_app_add_panel.py  (N9-N11)

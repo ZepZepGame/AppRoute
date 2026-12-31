@@ -2,6 +2,10 @@
     # منطق تکراری نیست: هر دکمه همان متد موجود را صدا می‌زند (set_row_tunnel، acc_test، core_action، tr_*، ...).
     MINI_TAB_NAMES = (("programs", "Prg"), ("tunnel", "Tun"), ("traffic", "Trf"), ("ai", "AI"))      # Q4: تب AI
 
+    def mini_tab_names(self):
+        """MS1: در Simple فقط تب‌هایی که پنجره‌ی اصلی هم نشان می‌دهد (Programs)."""
+        return self.MINI_TAB_NAMES if self.ui_advanced() else self.MINI_TAB_NAMES[:1]
+
     def mini_button(self, parent, text, cmd, fg=None, width=None):
         bar, th = self.mini, self.mini.theme
         vertical = bar.edge in ("left", "right")
@@ -89,6 +93,8 @@
         self.mini_tiles = self.mini_strip = None
         self._mini_cache, self._mini_n = {}, 0
         cfg = self.mini_conf()
+        if cfg["tab"] not in dict(self.mini_tab_names()):      # MS1: تب مخفی‌شده -> Programs
+            cfg["tab"] = "programs"
         builders = {"programs": self.mini_tab_programs, "tunnel": self.mini_tab_tunnel,
                     "traffic": self.mini_tab_traffic, "ai": self.mini_tab_ai}
         try:
@@ -114,6 +120,16 @@
         vertical = bar.edge in ("left", "right")
         side = "top" if vertical else "left"
         # V2: کمبوباکس فیلتر تگ و تکست‌باکس جستجو از نوار Mini حذف شدند (جستجو/فیلتر در پنجره‌ی کامل مانده)
+        self._ms_all_btn = self._ms_sp_btn = None
+        if not self.ui_advanced():                        # MS2/MS3: فقط در Simple
+            ctl = tk.Frame(parent, bg=th["bg"])
+            ctl.pack(side=side, fill="x" if vertical else "y")
+            self._ms_all_btn = self.mini_button(ctl, "All" if vertical else "System tunnel", self.mini_all_toggle, width=18)
+            self._ms_sp_btn = self.mini_button(ctl, "Prx" if vertical else "System proxy OFF \u25be", self.mini_sysproxy_menu, width=18)
+            if not vertical:                              # دو ردیفه تا جای کاشی‌ها کم نشود
+                for b in (self._ms_all_btn, self._ms_sp_btn):
+                    b.pack_configure(side="top", fill="x", expand=True)
+            self.ms_mini_state()
         self.mini_tiles = MiniTiles(parent, self, th, bar.edge, self.winfo_fpixels("1i"))
         self.mini_tiles.pack(side=side, fill="both", expand=True)
 
@@ -185,6 +201,13 @@
         shown.insert(slot, key)
         order[:] = shown + [k for k in order if k not in shown]
         self.settings.setdefault("mini_order", {})[name] = list(order[:200])
+        if name == "traffic" and self.mini_tr_sort() != "fixed":     # چینش دستی فقط با ترتیب ثابت می‌ماند
+            self.settings["mini_tr_sort"] = "fixed"
+            try:
+                self._mini_sort_btn.configure(text=self.mini_tr_sort_text())
+            except (tk.TclError, AttributeError):
+                pass
+            self.mini_toast("Sort: fixed order")
         self.save_soon()
         self.mini_panel_tick(force=True)
 
@@ -290,6 +313,7 @@
         self.tunnel_all_toggle()
         if self.mini_active():
             self.mini_ctl_update()
+            self.ms_mini_state()
 
     def mini_sysproxy_menu(self, e):
         """Q4: System proxy (P6) Off / System proxy / PAC."""
@@ -303,6 +327,7 @@
         self.sysproxy_selected()
         self.mini_toast("System proxy: " + self.sysproxy_label())
         self.mini_ctl_update_safe()
+        self.ms_mini_state()
 
     def mini_acc_pick(self, ref):
         """اکانتِ چیپ را در جدول مخفی تب Tunnel انتخاب می‌کند تا متدهای acc_* روی همان کار کنند."""
@@ -345,17 +370,16 @@
                     if self.mini_acc_pick(ref):
                         fn()
                 return run
-            m.add_command(label="TCP ping", command=on_acc(lambda: self.acc_test("tcp", "selected")))
-            m.add_command(label="Test delay", command=on_acc(lambda: self.acc_test("real", "selected")))
+            m.add_command(label="Delay test", command=on_acc(lambda: self.acc_test("real", "selected")))
             m.add_command(label="Speed test", command=on_acc(lambda: self.acc_speed("selected")))
-            m.add_command(label="Info (IP / location)", command=on_acc(lambda: self.acc_info("selected")))
+            m.add_command(label="IP info", command=on_acc(lambda: self.acc_info("selected")))
             m.add_command(label="Full test", command=on_acc(lambda: self.acc_full_test("selected")))
             m.add_separator()
+            m.add_command(label="Edit account...", command=on_acc(self.acc_edit))        # MB10
             m.add_command(label="Set as default", command=on_acc(self.acc_set_default))
 
             def set_loc():
                 if self.mini_acc_pick(ref):
-                    self.mini_guard()        # دیالوگ ورودی کشور به پنجره‌ی کامل نیاز دارد
                     self.acc_set_location()
             m.add_command(label="Set location...", command=set_loc)
         self.mini_popup(m, e)
@@ -415,14 +439,55 @@
         self.ai_history_open()
 
     # ---------- Traffic ----------
+    FA_UI.setdefault("Sort", "ترتیب")
+    FA_UI.setdefault("Sort: {0}", "ترتیب: {0}")
+    FA_UI.setdefault("Active now", "فعال‌های الان")
+    FA_UI.setdefault("Current speed", "سرعت لحظه‌ای")
+    FA_UI.setdefault("Today's usage", "مصرف امروز")
+    FA_UI.setdefault("Total usage", "مصرف کل")
+    FA_UI.setdefault("Name", "نام")
+    FA_UI.setdefault("Fixed order", "ترتیب ثابت")
+    FA_UI.setdefault("Sort: fixed order", "ترتیب: ثابت")
+
+    def mini_tr_sort(self):
+        mode = self.settings.get("mini_tr_sort")
+        return mode if mode in dict(MINI_TR_SORTS) else "active"
+
+    def mini_tr_sort_text(self):
+        if self.mini.edge in ("left", "right"):
+            return fa_text("Sort") + " \u25be"
+        return fa_text("Sort: {0}").format(fa_text(dict(MINI_TR_SORTS)[self.mini_tr_sort()])) + " \u25be"
+
+    def mini_tr_sort_menu(self, e):
+        m = tk.Menu(self.mini, tearoff=0)
+        modes = [k for k, _label in MINI_TR_SORTS]
+        self._mini_tr_var = tk.IntVar(master=self, value=modes.index(self.mini_tr_sort()))
+        for n, (mode, label) in enumerate(MINI_TR_SORTS):
+            m.add_radiobutton(label=label, value=n, variable=self._mini_tr_var,
+                              command=lambda v=mode: self.mini_tr_set_sort(v))
+        self.mini_popup(m, e)
+
+    def mini_tr_set_sort(self, mode):
+        self.settings["mini_tr_sort"] = mode
+        self.save_soon()
+        try:
+            self._mini_sort_btn.configure(text=self.mini_tr_sort_text())
+        except (tk.TclError, AttributeError):
+            pass
+        if self.mini_strip is not None:
+            self.mini_strip.offset = 0               # ترتیب تازه از اول لیست دیده شود
+        self.mini_panel_tick(force=True)
+
     def mini_tab_traffic(self, parent):
         bar, th = self.mini, self.mini.theme
         vertical = bar.edge in ("left", "right")
         side = "top" if vertical else "left"
+        self._mini_sort_btn = self.mini_button(parent, self.mini_tr_sort_text(), self.mini_tr_sort_menu)
         self.mini_strip = MiniStrip(parent, self, th, bar.edge, self.winfo_fpixels("1i"),
                                     lambda: self._mini_cache.get("items", []), 130,
                                     self.mini_tr_click, self.mini_tr_click, self.mini_tip)
-        self.mini_strip.order_name = "traffic"
+        self.mini_strip.pan = True                   # درگ چپ = اسکرول لیست
+        self.mini_strip.order_name = "traffic"       # دکمه‌ی وسط + کشیدن = جابه‌جایی (mini_reorder)
         self.mini_strip.pack(side=side, fill="both", expand=True)
 
     def mini_app_icon(self, key, name, size=24):
@@ -444,24 +509,29 @@
         return img, bool(data)
 
     def mini_build_traffic(self):
-        """N برنامه‌ی پرسرعت/پرمصرف (از همان traffic_rows تب Traffic؛ داده‌ی دیتابیس را traffic_tick تازه می‌کند)."""
+        """برنامه‌های تب Traffic به ترتیبی که کاربر انتخاب کرده (از همان traffic_rows؛ داده‌ی دیتابیس را traffic_tick تازه می‌کند)."""
         try:
             rows, _today = self.traffic_rows()
         except Exception as e:
             self.log(f"mini: traffic rows failed: {type(e).__name__}")
             rows = []
         colors = {"Guarded": "#1a7f37", "Blocked": "#b42318", "Direct": "#9a6700"}
-        act = [r for r in rows if r["sd"] + r["su"] >= 1 or r["conns"] or r["status"] in colors]
-        act.sort(key=lambda r: (r["sd"] + r["su"], r["session"], r["today"]), reverse=True)      # فقط برای ترتیب ورود اولیه
         rowmap = {r["key"]: r for r in rows}
-        order = self.mini_stable("traffic", [r["key"] for r in act], set(rowmap))                # V12: ترتیب/جای ثابت
-        if len(order) > 40:
-            hot = {r["key"] for r in act}
-            for k in [k for k in order if k not in hot][:len(order) - 40]:
-                order.remove(k)
+        mode = self.mini_tr_sort()
+        if mode == "fixed":
+            act = [r for r in rows if r["sd"] + r["su"] >= 1 or r["conns"] or r["status"] in colors]
+            act.sort(key=lambda r: (r["sd"] + r["su"], r["session"], r["today"]), reverse=True)      # فقط برای ترتیب ورود اولیه
+            order = self.mini_stable("traffic", [r["key"] for r in act], set(rowmap))                # V12: ترتیب/جای ثابت
+            if len(order) > 40:
+                hot = {r["key"] for r in act}
+                for k in [k for k in order if k not in hot][:len(order) - 40]:
+                    order.remove(k)
+        else:
+            order = mini_tr_order(rows, mode)
         items, tips = [], {}
         for r in [rowmap[k] for k in order[:40] if k in rowmap]:
             sp = (f"\u2193{fmt_bytes(r['sd'])}/s \u2191{fmt_bytes(r['su'])}/s" if r["sd"] + r["su"] >= 1
+                  else f"total {fmt_bytes(r['total'])}" if mode == "total"
                   else f"today {fmt_bytes(r['today'])}")
             img, has = self.mini_app_icon(r["key"], r["name"])
             hot = r["status"] in colors
@@ -508,6 +578,7 @@
         """از mini_tick (همان تایمر 1 ثانیه‌ای، بدون تایمر جدا) صدا زده می‌شود؛ فقط ردیف‌های تغییرکرده دوباره رسم می‌شوند."""
         tab = self.mini_conf()["tab"]
         if tab == "programs":
+            self.ms_mini_state()                  # MS2/MS3: هماهنگ با پنجره‌ی اصلی
             if self.mini_tiles is not None:
                 self.mini_tiles.redraw()
             return
@@ -515,7 +586,8 @@
             return
         self._mini_n += 1
         every = 3 if tab == "tunnel" else 2
-        if force or self._mini_n % every == 0 or "items" not in self._mini_cache:
+        dragging = self.mini_strip.pan and self.mini_strip._sdrag is not None     # حین کشیدن، ترتیب زیر موس عوض نشود
+        if "items" not in self._mini_cache or (not dragging and (force or self._mini_n % every == 0)):
             (self.mini_build_tunnel if tab == "tunnel" else self.mini_build_traffic)()
         if tab == "tunnel":
             self.mini_ctl_update()

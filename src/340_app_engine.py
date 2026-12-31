@@ -143,6 +143,9 @@
 
     def tunnel_import_text(self, text, mode="skip"):
         """-> (added, skipped, replaced, errors)"""
+        urls, text = split_sub_links(text)          # آدرس‌های اشتراکِ قاطیِ متن
+        if urls:
+            self.sub_bulk_add(urls)
         accts, errs = parse_text_blob(text)
         added, skipped, replaced = self.tstore.add_accounts(accts, mode)
         self.tstore.save()
@@ -182,6 +185,7 @@
         for a in accts:
             a["sub_id"] = idmap.get(a["sub_id"], "")
         added, skipped, replaced = self.tstore.add_accounts(accts, mode)
+        self.tstore.hold_reserved()
         self.tstore.save()
         self.log(f"IMPORT v2rayN: +{added} skipped={skipped} replaced={replaced} subs+={subs_added} errors={len(errs)}")
         return added, skipped, replaced, subs_added, errs
@@ -192,14 +196,14 @@
         if via == "direct":
             return None
         aid = via[8:] if via.startswith("account:") else self.tstore.data.get("default_account")
-        tags, _skipped, clash = self.test_core_ready(keep=True)
+        tags, _skipped, clash = self.test_core_ready(keep=True, need=[aid])
         if aid not in tags:
             raise RuntimeError(fa_text('The download account was not found or is unusable (set a normal account as default for "core")'))
         self._tcore_last = time.time()
         clash.select("proxy-select", tags[aid])
         return f"http://127.0.0.1:{self.tcore.session['mixed_port']}"
 
-    def sub_fetch_any(self, sub, url, ua, limit_s=300):
+    def sub_fetch_any(self, sub, url, ua, limit_s=300, chain=False):
         """thread پس‌زمینه: اشتراک را مستقیم و بعد با تک‌تک اکانت‌ها (سالم‌ها اول) می‌گیرد.
         -> (accts, errs, headers) یا None."""
         def parsed(proxy):
@@ -210,7 +214,7 @@
         def rank(a):
             d = a.get("delay_ms") or 0
             return (0, d) if d > 0 else (2 if a.get("last_test") else 1, 0)
-        if sub.get("via", "direct") != "direct":
+        if sub.get("via", "direct") != "direct" and not chain:
             try:
                 found = parsed(None)
                 if found:
@@ -247,8 +251,52 @@
                 return found
         return None
 
-    def sub_update_async(self, sid, on_done=None):
-        """دانلود + پارس توی thread؛ اعمال نتیجه توی thread اصلی. on_done(sub, stats_or_None, error_str)."""
+    FA_UI.setdefault("No account to download through (test your accounts first)",
+                     "حسابی برای دانلود از پشت آن پیدا نشد (اول حساب‌ها را تست کنید)")
+
+    def psiphon_sub_regions(self, sub, chain=False):
+        """thread پس‌زمینه: کشورهای اشتراک سایفون. مستقیم؛ نشد (یا chain) = از پشت یک حساب دیگر."""
+        jobtr = getattr(self, "jobtr", None)
+        via = sub.get("via", "direct")
+        error = None
+        if via == "direct" and not chain:
+            try:
+                return psiphon_fetch_regions(sub["psiphon"], jobtr=jobtr)
+            except CoreError as e:
+                error = e
+        with self.tstore.lock:
+            if via != "direct":                       # حسابی که کاربر برای این اشتراک انتخاب کرده
+                ids = [via[8:] if via.startswith("account:") else self.tstore.data.get("default_account")]
+            else:                                     # سه حساب سالمِ سریع‌تر
+                good = sorted((a for a in self.tstore.accounts
+                               if a.get("protocol") != "psiphon" and (a.get("delay_ms") or 0) > 0),
+                              key=lambda a: a["delay_ms"])
+                ids = [a["id"] for a in good[:3]]
+
+        def tick():                                   # هسته‌ی تست حین انتظار بیکار حساب نشود
+            self._tcore_last = time.time()
+        for aid in ids:
+            with self._sel_lock:
+                tags, _skipped, clash = self.test_core_ready(keep=True, need=[aid])
+                if aid not in tags:
+                    continue
+                tick()
+                clash.select("proxy-select", tags[aid])
+                try:
+                    regions = psiphon_fetch_regions(
+                        sub["psiphon"], jobtr=jobtr, tick=tick,
+                        upstream=f"http://127.0.0.1:{self.tcore.session['mixed_port']}")
+                except CoreError as e:
+                    error = e
+                    continue
+            used = self.tstore.get_account(aid) or {}
+            sub["_via_now"] = used.get("name") or used.get("address") or "?"
+            return regions
+        raise error or CoreError(fa_text("No account to download through (test your accounts first)"))
+
+    def sub_update_async(self, sid, on_done=None, chain=False):
+        """دانلود + پارس توی thread؛ اعمال نتیجه توی thread اصلی. on_done(sub, stats_or_None, error_str).
+        chain=True: مستقیم امتحان نشود و از پشت یک حساب دیگر گرفته شود."""
         sub = self.tstore.get_sub(sid)
         if not sub or sid in self._sub_busy:
             return False
@@ -258,7 +306,19 @@
 
         def work():
             sub.pop("_via_now", None)
+            if sub["url"] in ("opera://", "hola://", TOR_SUB_URL):    # OH5/TO7: منطقه‌های Opera / Hola / Tor
+                return self.opera_sub_accounts(sub), [], None
+            if sub.get("psiphon"):                      # اشتراک سایفون: کشورها از خود هسته
+                regions = self.psiphon_sub_regions(sub, chain)
+                accts = psiphon_region_accounts(sub["name"], unprotect_secret(sub["psiphon"]), sub["psiphon"], regions)
+                return accts, [], None
             try:
+                if chain:
+                    found = self.sub_fetch_any(sub, url, ua, chain=True)
+                    if not found:
+                        raise CoreError(fa_text("No account to download through (test your accounts first)"))
+                    accts, errs, hdr = found
+                    return accts, errs, parse_userinfo(hdr.get("subscription-userinfo", ""))
                 if sub.get("via", "direct") == "direct":
                     text, hdr = fetch_url(url, ua)
                 else:
@@ -272,6 +332,8 @@
                 if not accts:
                     raise ValueError(fa_text('The response had no valid account'))     # لیست قبلی پاک نشه
             except Exception as first:                  # آدرس فیلتر است: با تونل‌های موجود امتحان شود
+                if chain:
+                    raise
                 found = self.sub_fetch_any(sub, url, ua)
                 if not found:
                     raise first
@@ -303,6 +365,8 @@
     def sub_auto_check(self):
         try:
             for s in self.tstore.subs_due():
+                if s.get("psiphon"):        # آپدیت خودکار نه: هسته را بالا می‌آورد؛ فقط با Update دستی
+                    continue
                 self.sub_update_async(s["id"])
         except Exception as e:
             self.log(f"sub_auto_check error: {type(e).__name__}: {e}")
@@ -711,7 +775,7 @@
         """نسخه‌ی مستقل برنامه را در sm_data\\clones\\<id>\\app می‌سازد و Target را به آن می‌برد (فقط یک بار)."""
         if it.get("clone") or not self.clone_need(it):
             return
-        if not self.CLONE_ENABLED:                       # بدون کپی: این آیتم‌ها یک exe و در نتیجه یک اکانت دارند
+        if not (self.CLONE_ENABLED or it.get("clone_ok")):   # بدون تایید کاربر کپی نمی‌شود (TT4): یک exe = یک اکانت
             if it["id"] not in self.__dict__.setdefault("_clone_warned", set()):
                 self._clone_warned.add(it["id"])
                 self.log(f"clone: disabled; {it.get('name')!r} shares its exe with another item (one tunnel account for both)")
@@ -719,9 +783,7 @@
             return
         exe = item_exe(it)
         src = os.path.dirname(exe)
-        parts = [x for x in os.path.normpath(src).split(os.sep) if x]
-        bad = {os.path.normcase(os.environ.get(k, "")) for k in ("WINDIR", "PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA", "APPDATA")}
-        if len(parts) < 2 or os.path.normcase(src) in bad or os.path.normcase(src).startswith(os.path.normcase(os.environ.get("WINDIR", "\0"))):
+        if not self.clone_src_ok(src):
             if it["id"] not in self.__dict__.setdefault("_clone_warned", set()):
                 self._clone_warned.add(it["id"])
                 self.log(f"clone: {it.get('name')!r} skipped (exe folder not clonable: {src})")
@@ -762,13 +824,90 @@
     def clone_all(self):
         for it in list(self.items):
             try:
-                if self.no_clone(it) or not self.CLONE_ENABLED:   # U25: کلونِ قبلی به exe اصلی برگردد
+                if self.no_clone(it) or not (self.CLONE_ENABLED or it.get("clone_ok")):   # U25: کلونِ قبلی به exe اصلی برگردد
                     self.clone_revert(it)
                     if self.no_clone(it):
                         continue
                 self.clone_prepare(it)
             except Exception as e:                       # هیچ‌وقت tunnel_sync را نشکند
                 self.log(f"clone error for {it.get('name')!r}: {type(e).__name__}: {e}")
+
+    @staticmethod
+    def clone_src_ok(src):
+        """پوشه‌ی برنامه قابل کلون است (نه ریشه‌ی درایو، نه Windows/Program Files/AppData)."""
+        parts = [x for x in os.path.normpath(src).split(os.sep) if x]
+        bad = {os.path.normcase(os.environ.get(k, "")) for k in ("WINDIR", "PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA", "APPDATA")}
+        return not (len(parts) < 2 or os.path.normcase(src) in bad
+                    or os.path.normcase(src).startswith(os.path.normcase(os.environ.get("WINDIR", "\0"))))
+
+    # ---------- TT1-TT4: دو آیتم با یک exe و دو تونل متفاوت ----------
+    def same_exe_key(self, it):
+        """-> (exe, اکانت) آیتمی که فقط با قانون مسیر exe تونل می‌شود؛ وگرنه None (پروکسی اختصاصی/کلون/مستقیم)."""
+        ref = self.tunnel_ref(it)
+        if not ref or ref == "manual" or self.inst_on(it) or it.get("clone") or it.get("clone_ok"):
+            return None
+        exe = item_exe(it) or ""
+        return (canon_path(exe), ref) if exe.lower().endswith(".exe") else None
+
+    def same_exe_check(self, items):
+        """بعد از تغییر تونل: برای هر exe مشترک با اکانت متفاوت یک بار تذکر و راه جدا کردن."""
+        if self.engine() != "builtin":
+            return
+        done = set()
+        for it in items:
+            key = self.same_exe_key(it)
+            if not key or key[0] in done:
+                continue
+            group = [o for o in self.items if (self.same_exe_key(o) or (None, None))[0] == key[0]]
+            if len({self.same_exe_key(o)[1] for o in group}) > 1:
+                done.add(key[0])
+                self.same_exe_ask(it, group)
+
+    def same_exe_ask(self, it, group):
+        texts = {
+            "base": ("\"{0}\" and \"{1}\" are the same program with different accounts.\n\nUntil they are separated, all windows of this program (for example every Chrome account) go through one tunnel.",
+                     "«{0}» و «{1}» یک برنامه با دو اکانت متفاوت‌اند.\n\nتا وقتی جدا نشوند همه‌ی پنجره‌های این برنامه (مثلا همه‌ی اکانت‌های کروم) از یک تونل رد می‌شوند."),
+            "iso": ("Turn on a separate browser profile for \"{0}\"?\n\nClose the browser before the next Start. You will have to sign in again in the new profile.",
+                    "برای «{0}» پروفایل جدای مرورگر روشن شود؟\n\nپیش از اجرای بعدی مرورگر را ببندید. در پروفایل تازه باید دوباره وارد حساب شوید."),
+            "busy": ("To separate them, close \"{0}\" first and then pick its account again.",
+                     "برای جدا کردن، اول «{0}» را ببندید و دوباره اکانتش را انتخاب کنید."),
+            "clone": ("Make a separate copy of the program for \"{0}\"?\n\nAbout {1} MB of disk space is used (see Settings > Backup & Updates > Storage). The copy has its own settings, so you may have to sign in again.",
+                      "برای «{0}» یک نسخه‌ی جدا از برنامه ساخته شود؟\n\nحدود {1} مگابایت از دیسک استفاده می‌شود (تنظیمات > پشتیبان و به‌روزرسانی > فضا). نسخه‌ی تازه تنظیمات خودش را دارد و شاید لازم باشد دوباره وارد حساب شوید."),
+        }
+        for en, fa in texts.values():
+            FA_UI.setdefault(en, fa)
+            FA_REV.setdefault(FA_UI[en], en)
+
+        def busy(x):
+            return x["id"] in self.tunnel_live or self.states.get(x["id"]) == "running"
+
+        other = next(o for o in group if o is not it and self.tunnel_ref(o) != self.tunnel_ref(it))
+        base = fa_text(texts["base"][0]).format(it.get("name"), other.get("name"))
+        if self.iso_exe(it):                                             # TT3
+            if busy(it):
+                messagebox.showwarning("Tunnel", base + "\n\n" + fa_text(texts["busy"][0]).format(it.get("name")), parent=self)
+            elif messagebox.askyesno("Tunnel", base + "\n\n" + fa_text(texts["iso"][0]).format(it.get("name")),
+                                     icon="warning", default="no", parent=self):
+                self.set_iso(it, True)
+                self.save_soon()
+            return
+        pick = group[-1]                       # TT4: آیتم اول exe اصلی را نگه می‌دارد (clone_need)
+        exe = item_exe(pick) or ""
+        src = os.path.dirname(exe)
+        if (not self.no_clone(pick) and os.path.isfile(exe) and self.clone_src_ok(src)
+                and exe.lower() in pick.get("target", "").lower()):
+            if busy(pick):
+                messagebox.showwarning("Tunnel", base + "\n\n" + fa_text(texts["busy"][0]).format(pick.get("name")), parent=self)
+                return
+            same_drive = os.path.splitdrive(src)[0].lower() == os.path.splitdrive(SM_DIR)[0].lower()
+            size = clone_copy_size(src, same_drive)
+            if size <= CLONE_BUDGET:
+                if messagebox.askyesno("Tunnel", base + "\n\n" + fa_text(texts["clone"][0]).format(
+                        pick.get("name"), max(1, size // 1048576)), icon="warning", default="no", parent=self):
+                    pick["clone_ok"] = True
+                    self.save_soon()
+                return
+        messagebox.showwarning("Tunnel", base, parent=self)              # TT2
 
     def clone_env(self, it, env):
         """نسخه‌ی مستقل: APPDATA/LOCALAPPDATA مخصوص خودش (لاگین/تنظیمات جدا از نسخه‌ی اصلی)."""
@@ -997,7 +1136,7 @@
         self.add_tunnel_entries(self.tunnel_sub, lambda ref: self.set_row_tunnel, self.v_row_tunnel)
 
     def set_row_tunnel(self, pick=None, items=None):
-        ref, changed, moves = self.v_row_tunnel.get(), 0, []
+        ref, changed, moves, touched = self.v_row_tunnel.get(), 0, [], []
         for it in (items or self.selected_items()):                    # items: MP16 (نقشه)
             if pick:                                                   # N13: مقدار جدا برای هر برنامه
                 ref = pick(it)
@@ -1010,6 +1149,8 @@
                 it["strict"] = False
             if ref == "off" and it.get("tunnel") != "off":
                 it["vpn_prev"] = it.get("tunnel", "")                 # N13: انتخاب قبلی VPN حفظ شود
+            if it.get("tunnel", "") != ref:
+                touched.append(it)
             it.update(tunnel=ref, proxy="")
             changed += 1
             if ref == "off":
@@ -1024,6 +1165,7 @@
                        else fa_text('Tunnel ({0}): applies on the next Start').format(changed))
         if moves:
             self.hot_switch(moves)
+        self.same_exe_check(touched)                               # TT1
 
     def hot_switch(self, moves):
         """تعویض اکانت برنامه‌ی روشن: تا وقتی اکانت تازه جواب ندهد اینترنت همان برنامه بسته است."""
@@ -1125,6 +1267,8 @@
         ts = self.tstore.data.get("settings") or {}
         opts.update({k: ts[k] for k in TUN_DEFAULTS if k in ts})
         opts["lockdown"] = ld
+        if getattr(self, "_connected", False) or getattr(self, "_cx_busy", False):     # دکمه‌ی Connect: حساب پیش‌فرض آماده باشد
+            opts["connect_ref"] = self.tstore.data.get("default_account") or ""
         sp_ref = self.sysproxy_ref()                            # P6: ترافیک پروکسی سیستم (mixed-in) از کدوم اکانت بره
         if sp_ref:
             opts["mixed_account"] = sp_ref
@@ -1145,6 +1289,7 @@
             if ent["paths"] or ent["dirs"] or ent["regex"]:
                 idle.append({"id": i["id"], "account": iref, "direct_extra": i.get("direct_extra", "")})
         opts["idle_apps"] = idle
+        opts["ps_live_ids"] = list(self.tunnel_live)          # سایفون فقط برای برنامه‌های در حال اجرا
         opts["inst_apps"] = self.inst_apps()                    # U19
         opts["rule_apps"] = self.rule_apps_opts()               # RL6
         opts["always_free"] = self.free_paths()                # X3: Release = «آزادِ قطعی» (direct صریح، اول از همهٔ قانون‌ها)
